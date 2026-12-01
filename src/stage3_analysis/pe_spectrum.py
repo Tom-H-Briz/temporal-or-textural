@@ -1,7 +1,7 @@
 """27/11/26: formal PE time-sensitivity spectrum — one committed replacement for the exploratory chain in
 outputs/analysis/pe_groups_251126/ (sweep_real -> spectrum -> spectrum_shape -> spectrum_rank -> spectrum_alltok,
 several of which overwrite their input). Per model x layer, on the C75 latents, ALL tokens (ordinary + <key>_massive):
-size (= "PE reliance", two-sided: rises count as much as drops; column name kept) = worst k of |log2 frozen/real|
+size (= "PE sensitivity", two-sided: rises count as much as drops; column name kept) = worst k of |log2 frozen/real|
 clip-mean totals after dividing out the layer's own mass-per-firing-latent shift; signed version (sign of the worst k)
 in pe_spectrum/spectrum_signed.parquet, from pe_spectrum_signed.py;
 mag_lost = real frame-profile CV - min over k of the frozen CV; pct = within-layer percentile of the mean of the two

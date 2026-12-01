@@ -1,4 +1,4 @@
-"""01/12/26: signed PE reliance = pe_spectrum.sweep_layer's worst-k value with its sign kept (+ = rises when frozen).
+"""01/12/26: signed PE sensitivity = pe_spectrum.sweep_layer's worst-k value with its sign kept (+ = rises when frozen).
 Stops if |signed| != size on file. Usage: uv run python src/stage3_analysis/pe_spectrum_signed.py"""
 import sys, numpy as np, pandas as pd
 sys.path.insert(0, "src/stage3_analysis"); import pe_spectrum as P
@@ -14,5 +14,5 @@ for (m, L), g in S.groupby(["model", "L"], sort=False):
     err = np.nanmax(np.abs(np.abs(sg) - g["size"].values)); print(f"{m} L{L} max|abs(signed) - size| {err:.2e}", flush=True)
     if err > P.CFG["tol"]:
         sys.exit(f"STOP: {m} L{L} signed does not reproduce size")
-    out.append(g.assign(signed_reliance=sg, worst_k=kk))
+    out.append(g.assign(signed_pe_sensitivity=sg, worst_k=kk))
 dst = P.CFG["out"].with_name("spectrum_signed.parquet"); pd.concat(out).to_parquet(dst); print("wrote", dst)
