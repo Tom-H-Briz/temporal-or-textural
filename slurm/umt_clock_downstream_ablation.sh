@@ -26,10 +26,11 @@ export LABELS_PATH="$HOME/labels/labels.json"
 export MODEL=${MODEL:-umt}   # umt | videomae
 export LAYER=${LAYER:-5}
 export SPLICE=${SPLICE:-1}   # 0 = raw-stream subtraction (dose 1) -> outputs/analysis/{umt,vm}_clock_downstream_L{LAYER}_raw/
+export RAW_OP=${RAW_OP:-minus}   # 01/12/26, SPLICE=0 only: minus | meanproj -> ..._L{LAYER}_meanproj/
 export MAX_CLIPS=${MAX_CLIPS:-0}
 export NUM_WORKERS=${NUM_WORKERS:-4}
 [ -n "$OUT_DIR" ] && export OUT_DIR
-echo "MODEL=$MODEL LAYER=$LAYER SPLICE=$SPLICE MAX_CLIPS=$MAX_CLIPS NUM_WORKERS=$NUM_WORKERS OUT_DIR=${OUT_DIR:-default}"
+echo "MODEL=$MODEL LAYER=$LAYER SPLICE=$SPLICE RAW_OP=$RAW_OP MAX_CLIPS=$MAX_CLIPS NUM_WORKERS=$NUM_WORKERS OUT_DIR=${OUT_DIR:-default}"
 ls $(dirname $LABELS_PATH)/validation.json || { echo "validation.json missing next to labels.json (set VAL_JSON)"; exit 1; }
 df -h $HOME /dev/shm
 SIF="$SCRATCHDIR/pytorch_25.05-py3.sif"

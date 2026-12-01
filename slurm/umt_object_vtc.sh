@@ -13,7 +13,9 @@
 
 source $HOME/.tokens   # exports HF_TOKEN, WANDB_API_KEY
 export VIDEO_DIR="/scratch/b6o/tomheslin83.b6o/videos" LABELS_PATH="$HOME/labels/labels.json" VALIDATION_PATH="$HOME/labels/validation.json"
-export LAYER=${LAYER:-9} TASK=${TASK:-object} MODE=ablate MAX_CLIPS=0
+export LAYER=${LAYER:-9} TASK=${TASK:-object} MODE=ablate MAX_CLIPS=${MAX_CLIPS:-0}
+export SPLICE=${SPLICE:-1} RAW_OP=${RAW_OP:-minus}   # 01/12/26: SPLICE=0 RAW_OP=meanproj -> ..._vtc_L{L}_raw_meanproj/
+echo "LAYER=$LAYER TASK=$TASK SPLICE=$SPLICE RAW_OP=$RAW_OP MAX_CLIPS=$MAX_CLIPS"
 SIF="$SCRATCHDIR/pytorch_25.05-py3.sif"
 apptainer exec --nv --bind $HOME:$HOME --bind $SCRATCHDIR:$SCRATCHDIR $SIF bash -c "
     pip install --quiet av einops pandas pyarrow scipy \"transformers==5.5.0\" huggingface-hub tqdm \"timm==0.4.12\" easydict &&

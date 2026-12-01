@@ -15,9 +15,10 @@ sys.path[:0] = [str(ROOT), str(ROOT / "notebooks"), str(ROOT / "src"), str(ROOT 
 import umt_object_ablation as oa
 L, TASK = int(os.environ.get("LAYER", 9)), os.environ.get("TASK", "object")   # TASK=pair: verb-pair edits
 MODEL = os.environ.get("MODEL", "umt")               # videomae: its classifier, picks from vm_object_contrast.py
-CFG = dict(oa.CFG, model=MODEL, layer=L, splice=True, dose=1.0, edit_batch=16,
+SPLICE, RAW_OP = os.environ.get("SPLICE", "1") == "1", os.environ.get("RAW_OP", "minus")   # 01/12/26: SPLICE=0 RAW_OP=meanproj
+CFG = dict(oa.CFG, model=MODEL, layer=L, splice=SPLICE, raw_op=RAW_OP, dose=1.0, edit_batch=16,
            num_workers=int(os.environ.get("NUM_WORKERS", 4)),
-           out_dir=ROOT / f"outputs/analysis/{MODEL}_{TASK}_vtc_L{L}_splice")
+           out_dir=ROOT / f"outputs/analysis/{MODEL}_{TASK}_vtc_L{L}_{'splice' if SPLICE else 'raw_' + RAW_OP}")
 
 
 def clips_arms(cfg):

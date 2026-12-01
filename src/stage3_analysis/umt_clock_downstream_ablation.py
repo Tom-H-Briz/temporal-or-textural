@@ -28,12 +28,14 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "notebooks"), str(ROOT / "src"), str(ROOT / "src" / "stage3_analysis")]
 
 L = int(os.environ.get("LAYER", 5))
-RAW = "" if os.environ.get("SPLICE", "1") == "1" else "_raw"     # SPLICE=0: raw-stream subtraction, own dir
+RAW_OP = os.environ.get("RAW_OP", "minus")                       # 01/12/26, SPLICE=0 only: minus (z·d) | meanproj
+RAW = "" if os.environ.get("SPLICE", "1") == "1" else ("_raw" if RAW_OP == "minus" else f"_{RAW_OP}")   # own dir per op
 MODEL = os.environ.get("MODEL", "umt")                           # umt | videomae (VM run, 11/11/26)
 TAG, VM = {"umt": "umt", "videomae": "vm"}[MODEL], MODEL == "videomae"
 CFG = {
     "layer": L, "capture": [c for c in (7, 9) if c > L], "attn_block": L + 1,
     "model": MODEL, "sae_k": 64, "job_label": "7ep", "splice": os.environ.get("SPLICE", "1") == "1", "dose": 1.0,
+    "raw_op": RAW_OP,                                 # read by umt_vtc_clock_ablation.edited_stream (meanproj: x - P(x - m))
     "classes": [45, 43, 168, 165, 93, 86, 44, 41, 0, 32] + ([8, 9] if VM else []),   # VM 8/9: report separately
     "vm_arms": os.environ.get("VM_ARMS", "spikes,others").split(","),   # VM arms from the sets json (early / late too)
     "twobytwo": os.environ.get("TWOBYTWO", "") == "1",
@@ -95,11 +97,15 @@ def arm_rows(cfg):
         s = json.load(open(cfg["extra_sets"]))[str(cfg["layer"])]
         a, b = cfg["arm_a"], cfg["arm_b"]   # default clock x builders
         both = list(dict.fromkeys(s[a] + s[b]))   # de-duplicated: a latent in both arms is subtracted once
-        return [("baseline", []), ("batch_base", []), (a, s[a]), (b, s[b]), ("both", both)]
+        ctrl = [(f"{k}_ctrl", s[f"{k}_ctrl"]) for k in (a, b) if f"{k}_ctrl" in s]   # 01/12/26: umt_4250_controls.py
+        if len(ctrl) == 2:
+            ctrl.append(("both_ctrl", ctrl[0][1] + ctrl[1][1]))
+        return [("baseline", []), ("batch_base", []), (a, s[a]), (b, s[b]), ("both", both)] + ctrl
     import umt_layer_positional_ablation as pos
     arms = pos.arm_sets(dict(pos.CFG, layer=cfg["layer"], sets_csv=cfg["sets_csv"]))
-    clock = json.load(open(cfg["extra_sets"]))[str(cfg["layer"])]["clock"]
-    return [("baseline", []), ("batch_base", [])] + list(arms.items()) + [("clock", clock)]
+    s = json.load(open(cfg["extra_sets"]))[str(cfg["layer"])]
+    ctrl = [("clock_ctrl", s["clock_ctrl"])] if "clock_ctrl" in s else []   # 01/12/26: mass-matched control
+    return [("baseline", []), ("batch_base", [])] + list(arms.items()) + [("clock", s["clock"])] + ctrl
 
 
 def setup(cfg):
