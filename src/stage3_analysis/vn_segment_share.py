@@ -46,11 +46,16 @@ def main():
                             for _ in range(CFG["n_boot"])]); print(name, n, "clips", V[name].round(1), flush=True)
     for p, (a, b) in PAIRS.items():
         V[p], B[p] = (V[a] + V[b]) / 2, (B[a] + B[b]) / 2
+    # 01/12 user: headline = top 40% (s1+s2) minus bottom 40% (s4+s5); each segment and both sums reported too
+    comb = {"s1+s2": lambda x: x[..., 0] + x[..., 1], "s4+s5": lambda x: x[..., 3] + x[..., 4],
+            "s12-s45": lambda x: x[..., 0] + x[..., 1] - x[..., 3] - x[..., 4]}
     rows = [dict(unit=u, segment=s, value=V[u][j], lo=np.percentile(B[u][:, j], 2.5), hi=np.percentile(B[u][:, j], 97.5))
             for u in V for j, s in enumerate(CFG["segs"])]
+    rows += [dict(unit=u, segment=c, value=f(V[u]), lo=np.percentile(f(B[u]), 2.5), hi=np.percentile(f(B[u]), 97.5))
+             for u in V for c, f in comb.items()]
     pd.DataFrame(rows).round(1).to_csv(CFG["out"], index=False); print("wrote", CFG["out"])
-    for lab, js in (("s1", [0]), ("s1+s2", [0, 1])):
-        test(lab, {u: V[u][js].sum() for u in V}, {u: B[u][:, js].sum(1) for u in B})
+    for lab in ("s1+s2", "s12-s45"):
+        test(lab, {u: comb[lab](V[u]) for u in V}, {u: comb[lab](B[u]) for u in B})
 
 
 def test(lab, v, b):
