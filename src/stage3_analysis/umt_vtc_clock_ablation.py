@@ -136,12 +136,16 @@ def arm_rows(cfg):
 def edited_stream(st, x9, z0, D, fs, cfg):
     """(N, D) layer-L tokens for one arm. Splice: decode(z with fs zeroed) + dim_mean, as
     DFAEngine._splice_hook (fs = [] -> the unablated splice). Raw: x9 - dose * sum z_f d_f."""
+    if cfg["splice"] and cfg.get("raw_op", "minus") != "minus":   # 01/12/26: RAW_OP was silently ignored under SPLICE=1
+        raise ValueError(f"RAW_OP={cfg['raw_op']} needs SPLICE=0 (with SPLICE=1 it would run as a plain spliced ablation)")
     if cfg["splice"]:
         z = z0.clone()
         z[:, list(fs)] = 0.0
         return st["sae"].decode(z) + st["dm"]
     if cfg.get("raw_op", "minus") == "meanproj" and len(fs):
         return mean_project(x9[0], D[list(fs)], st["dm"])
+    if cfg.get("raw_op") == "splicekeep" and len(fs):  # 01/12/26: fs = directions kept raw; [-1] = plain splice
+        return splice_keep(x9[0], st["sae"].decode(z0) + st["dm"], D[[f for f in fs if f >= 0]])
     from umt_bridge_phase3 import apply_edit
     return apply_edit(x9, z0, D, fs, dose=cfg["dose"])[0]
 
@@ -153,6 +157,16 @@ def mean_project(x, Dk, m):
     Dk64 = Dk.double()
     coef = torch.linalg.solve(Dk64 @ Dk64.T, ((x.double() - m.double()) @ Dk64.T).T).T
     return (x.double() - coef @ Dk64).to(x.dtype)
+
+
+def splice_keep(x, xh, Dk):
+    """01/12/26 TF splice test: the SAE reconstruction xh (N, D), with the raw tokens' component along span(Dk) put back:
+    xh + P(x - xh). Dk empty -> plain splice. Tests whether the splice cost sits on those directions. float64 solve."""
+    if len(Dk) == 0:
+        return xh
+    Dk64, e = Dk.double(), x.double() - xh.double()
+    coef = torch.linalg.solve(Dk64 @ Dk64.T, (e @ Dk64.T).T).T
+    return (xh.double() + coef @ Dk64).to(x.dtype)
 
 
 def arm_logits(st, pv, x9, z0, D, edits, cfg):
