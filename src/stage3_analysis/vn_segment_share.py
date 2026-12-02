@@ -1,6 +1,6 @@
-"""01/12/26: verb / noun top-20 L5 input share by 20% spectrum segment (s1..s5, formal pe_spectrum), with clip-bootstrap
-CIs and the exact pair-level permutation. Same targets, clips and top-20 rule as pe_groups_251126/vn_ci.py (which used
-thirds). "none" = positive inputs outside C75 (no segment). Usage: uv run python src/stage3_analysis/vn_segment_share.py"""
+"""01/12/26: verb / noun top-20 positive L5 input share by 20% spectrum segment (s1..s5, formal pe_spectrum), with
+clip-bootstrap CIs (top 20 re-picked per resample) and the exact pair-level permutation. Same targets and clips as
+pe_groups_251126/vn_ci.py (which used thirds). "none" = inputs outside C75 (no segment). Usage: uv run python src/stage3_analysis/vn_segment_share.py"""
 import sys, itertools
 from pathlib import Path
 import numpy as np, pandas as pd
@@ -31,8 +31,10 @@ def clip_attr(cfg):
 
 
 def shares(tot, seg, k):
-    """% of the positive top-k |attribution| inputs' attribution in each segment (+ none), as vn_ci.share."""
-    top = np.argsort(-np.abs(tot))[:k]; pos = top[tot[top] > 0]
+    """% of the k largest positive inputs' attribution in each segment (+ none).
+    02/12: was top-k by |attribution| then drop negatives (only 9-14 of 20 kept); now always the k largest drivers."""
+    pos = np.argsort(-tot)[:k]
+    assert (tot[pos] > 0).all(), "fewer than k positive inputs"
     return np.array([100 * tot[pos][seg[pos] == s].sum() / tot[pos].sum() for s in CFG["segs"]])
 
 
