@@ -38,6 +38,7 @@ CFG = {
     "raw_op": RAW_OP,                                 # read by umt_vtc_clock_ablation.edited_stream (meanproj: x - P(x - m))
     "classes": [45, 43, 168, 165, 93, 86, 44, 41, 0, 32] + ([8, 9] if VM else []),   # VM 8/9: report separately
     "vm_arms": os.environ.get("VM_ARMS", "spikes,others").split(","),   # VM arms from the sets json (early / late too)
+    "arms": [a for a in os.environ.get("ARMS", "").split(",") if a],    # 01/12/26: any model, named sets-json arms only
     "twobytwo": os.environ.get("TWOBYTWO", "") == "1",
     # 2x2 arm keys in the sets json (16/11/26: ARM_A=pe ARM_B=builders4 for the PE-triggered run)
     "arm_a": os.environ.get("ARM_A", "clock"), "arm_b": os.environ.get("ARM_B", "builders"),
@@ -83,9 +84,9 @@ def clip_table(cfg):
 def arm_rows(cfg):
     """[(arm, feats)]: baseline, batch_base, the positional selection arms, then clock (ramps + near-miss).
     VM: baseline, batch_base, spikes, others (sets json; VM has no positional selection sets)."""
-    if cfg["model"] == "videomae":
+    if cfg["model"] == "videomae" or cfg["arms"]:     # ARMS (01/12/26) works for UMT too, e.g. ARMS=s1_10,s1_10_ctrl
         s = json.load(open(cfg["extra_sets"]))[str(cfg["layer"])]
-        return [("baseline", []), ("batch_base", [])] + [(a, s[a]) for a in cfg["vm_arms"]]
+        return [("baseline", []), ("batch_base", [])] + [(a, s[a]) for a in (cfg["arms"] or cfg["vm_arms"])]
     if cfg["arm_groups"] == "none":         # attribution-only raw run (nouns, 18/11/26)
         return [("baseline", []), ("batch_base", [])]
     if cfg["arm_groups"]:                   # 18/11/26: each group, all groups together, then every member alone
