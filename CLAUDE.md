@@ -27,9 +27,11 @@ Python 3.12 is pinned in `.python-version`.
 Style: functional Python — no unnecessary classes
 Config: config dicts at the top of each script, not hardcoded constants scattered through functions
 Function length: 30–50 lines; break up anything longer
-use simple code, i'm stupic.  
+use simple code, i'm stupid.  
 Hookpoints: parameterised by layer index — never hardcoded to VideoMAE internals (model-agnostic by design)
 Precision: float16 for activations, float32 for SAE weights
+Focus on the ouputs we need and work backwards
+
 Do not write any more than 20 lines at a time. 
 All code changes must be accompanied by a bullet point rationale. 
 
@@ -44,5 +46,3 @@ Overcomplete library fucntions that have been
 
 ## Data & Artifacts
 data/, models/, outputs/, *.pt, and *.parquet are all gitignored and live only locally.
-Separation of Concerns
-Conceptual and research design work happens in a separate Claude chat instance. This Claude Code instance is for implementation only. Do not propose changes to experimental design — implement what is specified.
