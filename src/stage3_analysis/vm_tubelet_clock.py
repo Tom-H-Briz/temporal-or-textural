@@ -20,7 +20,7 @@ A_DIR = ROOT / "outputs/analysis"
 CFG = dict(mode=os.environ.get("MODE", "analyse"), layers=(5, 7, 9), alphas_real={"R": 1.0, "A0": 0.0, "swap": -1.0},
            alphas_synth=(-1, -0.5, 0, 0.25, 0.5, 1, 1.5, 2), max_clips=int(os.environ.get("MAX_CLIPS", 0)),
            out=A_DIR / os.environ.get("OUT_NAME", "vm_tubelet_clock"), pe_dir=A_DIR / "vm_layer_pe_characterise",
-           min_change=np.log2(1.05), n_pcs=(20, 50, 100), n_boot=1000, seed=0, r_floor=1e-3,
+           strong_q=0.9, share_bins=(0, .2, .4, .6, .8, 1), n_pcs=(20, 50, 100), n_boot=1000, seed=0, r_floor=1e-3,
            device="cuda" if torch.cuda.is_available() else "cpu")
 
 
@@ -171,17 +171,8 @@ def boot_weights(cls, cfg):
     return np.vstack([np.ones(len(cls))] + draws).astype(np.float64)
 
 
-def buckets(pe, a0, cfg):
-    """silent (size not finite: no mass in R and X, or none in the baseline R / R_old) / no_time (PE and A0 both move < 5%) / else tubelet share a0 / (a0 + pe) in thirds."""
-    with np.errstate(all="ignore"):
-        share = a0 / (a0 + pe)
-    lab = np.select([~np.isfinite(pe) | ~np.isfinite(a0), (pe < cfg["min_change"]) & (a0 < cfg["min_change"]),
-                     share < 1 / 3, share > 2 / 3], ["silent", "no_time", "pe_led", "tubelet_led"], "mixed")
-    return share, lab
-
-
 def layer_table(cfg, L, keep, cls):
-    """Per C75 latent: |size| for PE (worst frozen k), A0, Duplicate (mean dup0 / dup1), swap; signed A0; bucket, share.
+    """Per C75 latent: |size| for PE (worst frozen k), A0, Duplicate (mean dup0 / dup1), swap; signed A0; tubelet share, strong-mover flag.
     Returns (table, bootstrap draws (1 + n_boot, n_lat) per measure, n clips)."""
     S = pd.read_parquet(A_DIR / "pe_spectrum/spectrum.parquet").query("model == 'vm' and L == @L").reset_index(drop=True)
     com, st = load_layer(cfg, L, S.latent.values, keep)
@@ -192,9 +183,12 @@ def layer_table(cfg, L, keep, cls):
                  a0_signed=sz("A0", "R"), swap=np.abs(sz("swap", "R")),
                  dup=(np.abs(sz("dup0", "R_old")) + np.abs(sz("dup1", "R_old"))) / 2)
     B["a0"] = np.abs(B["a0_signed"])
-    share, lab = buckets(B["pe"][0], B["a0"][0], cfg)
+    with np.errstate(all="ignore"):                                            # tubelet share: 0 = PE only, 1 = tubelet only
+        share = np.where(np.isfinite(B["pe"][0]) & np.isfinite(B["a0"][0]), B["a0"][0] / (B["a0"][0] + B["pe"][0]), np.nan)
+    fin = np.isfinite(B["a0"][0])                                              # strong = top 10% A0 size, turned down by A0
+    strong = fin & (B["a0"][0] >= np.quantile(B["a0"][0][fin], cfg["strong_q"])) & (B["a0_signed"][0] < 0)
     T = S[["latent", "seg", "ap", "size"]].rename(columns={"size": "pe_size_spectrum"}).assign(
-        L=L, **{k: v[0] for k, v in B.items()}, share=share, bucket=lab)
+        L=L, **{k: v[0] for k, v in B.items()}, share=share, strong=strong)
     with np.errstate(all="ignore"):                                            # this run's R vs the 24/11 R files
         a, b = st["R"][0].sum(0), st["R_old"][0].sum(0); m = (a > 0) & (b > 0)   # threshold-edge latents flip: median
         chk = (np.median(np.abs(np.log2(a[m] / b[m]))), st["R"][1].sum() / st["R_old"][1].sum())
@@ -212,35 +206,29 @@ def spearman_rows(a, b):
     return np.array([pd.Series(x[k]).corr(pd.Series(y[k]), method="spearman") for x, y, k in zip(a, b, m)])
 
 
-def mixed_frac(pe, a0, cfg):
-    """Fraction of timed latents (pe_led / mixed / tubelet_led) that are mixed: both clocks move them comparably."""
-    lab = buckets(pe, a0, cfg)[1]
-    return (lab == "mixed").sum() / np.isin(lab, ["pe_led", "mixed", "tubelet_led"]).sum()
-
-
 def layer_summary(cfg, L, T, B, n, chk):
-    """One row: clock independence (Spearman), merge (mixed fraction vs shuffled null), order vs amount (swap / A0)."""
-    obs = np.array([mixed_frac(p, a, cfg) for p, a in zip(B["pe"], B["a0"])])
-    rng = np.random.default_rng(cfg["seed"])
-    fin = np.isfinite(B["pe"][0]) & np.isfinite(B["a0"][0])                    # shuffle only latents finite on both
-    null = np.array([mixed_frac(B["pe"][0][fin], rng.permutation(B["a0"][0][fin]), cfg) for _ in range(cfg["n_boot"])])
-    tl = (T.bucket == "tubelet_led").values
+    """One row: clock independence (Spearman A0 vs PE), A0 vs Duplicate, strong movers (n, AP share, swap / A0:
+    ~1 = reads the order of the change, ~0 = reads only its amount)."""
+    st = T.strong.values
     with np.errstate(all="ignore"):
-        swap_a0 = np.nanmedian(B["swap"][:, tl] / B["a0"][:, tl], 1)
-    return dict(L=L, n_clips=n, n_lat=len(T), R_vs_old_median_abs_log2=round(float(chk[0]), 4), R_vs_old_mass_ratio=round(float(chk[1]), 4),
-                spearman_a0_pe=ci(spearman_rows(B["a0"], B["pe"])), spearman_a0_dup=ci(spearman_rows(B["a0"], B["dup"])),
-                mixed_frac=ci(obs), mixed_null_mean=round(float(null.mean()), 3),
-                mixed_obs_over_null=round(float(obs[0] / null.mean()), 2), mixed_p_perm=float((null >= obs[0]).mean()),
-                swap_over_a0_tubelet_led=ci(swap_a0))
+        swap_a0 = np.nanmedian(B["swap"][:, st] / B["a0"][:, st], 1)
+    return dict(L=L, n_clips=n, n_lat=len(T), R_vs_old_median_abs_log2=round(float(chk[0]), 4),
+                R_vs_old_mass_ratio=round(float(chk[1]), 4), spearman_a0_pe=ci(spearman_rows(B["a0"], B["pe"])),
+                spearman_a0_dup=ci(spearman_rows(B["a0"], B["dup"])), n_strong=int(st.sum()),
+                strong_ap_share=round(float(T.ap[st].sum() / T.ap.sum()), 3), swap_over_a0_strong=ci(swap_a0))
 
 
-def bucket_table(T):
-    """Per layer x bucket: n, share of the layer's AP, median sizes, swap / A0, fraction of latents A0 turns down."""
-    T = T.assign(swap_over_a0=T.swap / T.a0, a0_down=T.a0_signed < 0)
-    g = T.groupby(["L", "bucket"])
-    out = g.agg(n=("latent", "size"), med_pe=("pe", "median"), med_a0=("a0", "median"), med_dup=("dup", "median"),
-                med_swap=("swap", "median"), med_swap_over_a0=("swap_over_a0", "median"), a0_frac_down=("a0_down", "mean"))
-    return out.join((g.ap.sum() / T.groupby("L").ap.sum()).rename("ap_share")).round(3).reset_index()
+def spectrum_table(T, cfg):
+    """Tubelet share spectrum, binned for reading (0 = PE only, 1 = tubelet only), plus the strong movers: n, share of
+    the layer's AP, median PE / A0 / swap sizes, swap / A0, fraction of latents A0 turns down. Values are medians."""
+    T = T.assign(bin=pd.cut(T.share, cfg["share_bins"], include_lowest=True).astype(str), swap_over_a0=T.swap / T.a0,
+                 a0_down=T.a0_signed < 0)
+    T = pd.concat([T, T[T.strong].assign(bin="strong movers")])
+    g = T.groupby(["L", "bin"])
+    out = g.agg(n=("latent", "size"), med_pe=("pe", "median"), med_a0=("a0", "median"), med_swap=("swap", "median"),
+                med_swap_over_a0=("swap_over_a0", "median"), a0_frac_down=("a0_down", "mean"))
+    tot = T[T.bin != "strong movers"].groupby("L").ap.sum()
+    return out.join((g.ap.sum() / tot).rename("ap_share")).round(3).reset_index()
 
 
 def accuracy(cfg, cls):
@@ -275,17 +263,18 @@ def mechanism(cfg):
 
 
 def synth_curves(cfg, T):
-    """Per layer x bucket on the moving synthetic clips: median clip-total response y(alpha) / y(1) (latent-clip pairs with
+    """Per layer, strong movers vs control, on the moving synthetic clips: median clip-total response y(alpha) / y(1) (latent-clip pairs with
     y(1) above the layer's 10th percentile of firing values), static -> slow -> fast gains, swap vs opposite direction."""
     d = np.load(cfg["out"] / "synth.npz"); nm, al = list(d["names"]), [float(a) for a in d["alphas"]]
     mv = np.array(["static" not in n for n in nm]); out = []
     for L in cfg["layers"]:
         Y = d[f"L{L}"].astype(np.float32).sum(2)                                # (clips, alphas, F)
         y1 = Y[mv, al.index(1.0)]; thr = np.percentile(y1[y1 > 0], 10)
-        for b, g in T[T.L == L].groupby("bucket"):
+        t = T[T.L == L]; sets = {"strong movers": t[t.strong], "control (A0 size below median)": t[t.a0 < t.a0.median()]}
+        for b, g in sets.items():
             lat = g.latent.values; ok = y1[:, lat] > thr
             row = {f"y({a:g})/y(1)": np.median((Y[mv, i][:, lat] / np.where(ok, y1[:, lat], np.nan))[ok]) for i, a in enumerate(al)}
-            out.append(dict(L=L, bucket=b, n_lat=len(lat), n_pairs=int(ok.sum()), **row, **synth_tuning(Y, nm, al, lat, d["change_norm"])))
+            out.append(dict(L=L, set=b, n_lat=len(lat), n_pairs=int(ok.sum()), **row, **synth_tuning(Y, nm, al, lat, d["change_norm"])))
     return pd.DataFrame(out).round(3)
 
 
@@ -317,7 +306,7 @@ def analyse(cfg):
         T, B, n, chk = layer_table(cfg, L, keep, cls); tabs.append(T); summ.append(layer_summary(cfg, L, T, B, n, chk))
     T = pd.concat(tabs); T.to_csv(cfg["out"] / "latents.csv", index=False)
     res = dict(identities=pd.read_csv(cfg["out"] / "identities.csv"), mechanism=mechanism(cfg), accuracy=accuracy(cfg, cls),
-               summary=pd.DataFrame(summ), buckets=bucket_table(T))
+               summary=pd.DataFrame(summ), spectrum=spectrum_table(T, cfg))
     if (cfg["out"] / "synth.npz").exists():
         res["synth"] = synth_curves(cfg, T)
     for k, v in res.items():
