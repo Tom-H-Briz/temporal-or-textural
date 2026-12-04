@@ -30,8 +30,9 @@ sys.path[:0] = [str(ROOT), str(ROOT / "notebooks"), str(ROOT / "src"), str(ROOT 
 L = int(os.environ.get("LAYER", 5))
 RAW_OP = os.environ.get("RAW_OP", "minus")                       # 01/12/26, SPLICE=0 only: minus (z·d) | meanproj
 RAW = "" if os.environ.get("SPLICE", "1") == "1" else ("_raw" if RAW_OP == "minus" else f"_{RAW_OP}")   # own dir per op
-MODEL = os.environ.get("MODEL", "umt")                           # umt | videomae (VM run, 11/11/26)
-TAG, VM = {"umt": "umt", "videomae": "vm"}[MODEL], MODEL == "videomae"
+MODEL = os.environ.get("MODEL", "umt")                           # umt | videomae (VM run, 11/11/26) | timesformer (04/12/26)
+TAG, VM = {"umt": "umt", "videomae": "vm", "timesformer": "tf"}[MODEL], MODEL == "videomae"
+TF = MODEL == "timesformer"                                      # 8 frames; block attn_block's TEMPORAL attention is captured
 CFG = {
     "layer": L, "capture": [c for c in (7, 9) if c > L], "attn_block": L + 1,
     "model": MODEL, "sae_k": 64, "job_label": "7ep", "splice": os.environ.get("SPLICE", "1") == "1", "dose": 1.0,
@@ -45,10 +46,11 @@ CFG = {
     "arm_groups": os.environ.get("ARM_GROUPS", ""),   # sets-json key of {group: feats}, e.g. sheet4250 (18/11/26); none = baseline only
     "noun": os.environ.get("NOUN", ""),               # 18/11/26: clips = the noun's object-contrast sets (pos / neg / test)
     "obj_sets": ROOT / "outputs/analysis/umt_object_contrast/sets.csv",
+    "clips_csv": os.environ.get("CLIPS_CSV", ""),    # 04/12/26: overrides CLASSES / NOUN clip selection
     "attr_override": [tuple(map(int, t.split(":"))) for t in os.environ.get("ATTR_TARGETS", "").split(",") if t],
     "conds": tuple(os.environ.get("CONDS", "R,Rev").split(",")),   # 04/12/26: CONDS=R,Swap for the VM #4775 run
     "res_conds": tuple(c for c in os.environ.get("RES_CONDS", "C1" if VM else "").split(",") if c),   # baseline-only, residual sums
-    "n_pos": 8 if VM else 12, "n_tok": 1568 if VM else 2352, "d_model": 768, "n_heads": 12,
+    "n_pos": 8 if VM or TF else 12, "n_tok": 1568 if VM or TF else 2352, "d_model": 768, "n_heads": 12,
     "labels_path": os.environ.get("LABELS_PATH", str(ROOT / "data/ssv2/labels/labels.json")),
     "video_dir": os.environ.get("VIDEO_DIR", str(ROOT / "data/ssv2_val_set")),
     "pair_sets": ROOT / "outputs/analysis/umt_pair_contrast/sets.csv",
@@ -68,6 +70,9 @@ CFG["val_json"] = Path(os.environ.get("VAL_JSON", str(Path(CFG["labels_path"]).p
 def clip_table(cfg):
     """Every val clip of the pair classes: clip_id, class_id, role (sel / test / none, from the pair sets).
     NOUN: the noun's object-contrast clips, role pos / neg / test (class_id = true class)."""
+    if cfg["clips_csv"]:                         # 04/12/26: fixed clip list (clip_id, class_id), e.g. SL-35 routing run
+        v = pd.read_csv(cfg["clips_csv"], dtype={"clip_id": str})[["clip_id", "class_id"]].assign(role="none")
+        return v.sort_values("clip_id").head(cfg["max_clips"] or None).reset_index(drop=True)
     if cfg["noun"]:
         s = pd.read_csv(cfg["obj_sets"], dtype={"clip_id": str}).query(f"object == '{cfg['noun']}'")
         v = s.rename(columns={"true_class": "class_id"})[["clip_id", "class_id", "role"]].drop_duplicates("clip_id")
@@ -122,13 +127,18 @@ def setup(cfg):
         sae = load_sae_eval(res["sae_path"], m["hidden_dim"], m["num_patch_tokens"], cfg["device"], sae_k=cfg["sae_k"])
         dm = torch.load(res["dim_mean_path"], weights_only=True).to(cfg["device"]).float()
         st["down"][c] = (sae, dm)
+        off = m["cls_offset"]                                   # TF: drop the CLS row (patch tokens only, as the splice hook)
         m["layer_getter"](st["model"], c).register_forward_hook(
-            lambda mod, i, o, c=c: st["cap"].__setitem__(
-                c, (o[0] if isinstance(o, tuple) else o) if st["grad"] else (o[0] if isinstance(o, tuple) else o).detach()))
+            lambda mod, i, o, c=c, off=off: st["cap"].__setitem__(
+                c, (o[0] if isinstance(o, tuple) else o)[:, off:] if st["grad"]
+                else (o[0] if isinstance(o, tuple) else o)[:, off:].detach()))
     blk = m["layer_getter"](st["model"], cfg["attn_block"])
     if cfg["model"] == "videomae":                               # LN'd attention input = layernorm_before output
         blk.layernorm_before.register_forward_hook(lambda mod, i, o: st.__setitem__("attn_in", o.detach()))
         st["attn_mod"] = blk.attention.attention
+    elif cfg["model"] == "timesformer":                          # temporal attention: (B*196, 8 frames, D) per patch
+        blk.temporal_layernorm.register_forward_hook(lambda mod, i, o: st.__setitem__("attn_in", o.detach()))
+        st["attn_mod"] = blk.temporal_attention.attention
     else:
         blk.attn.register_forward_hook(lambda mod, i, o: st.__setitem__("attn_in", i[0].detach()))
         st["attn_mod"] = blk.attn
@@ -158,8 +168,21 @@ def scaled_qk(st, x, H):
     return (x @ W[:W.shape[1]].T + a.q_bias.float()) * a.scale, x @ W[W.shape[1]:2 * W.shape[1]].T
 
 
+def attn_frames_tf(st, H=12, n_spatial=196):
+    """TF temporal attention, (B, H, 8, 8): softmax over the 8 frames of each spatial patch (q / k with TF's qkv biases,
+    as the model computes it), mean over the 196 patches."""
+    a, x = st["attn_mod"], st["attn_in"].float()                 # (B*196, 8, D)
+    W, b, D = a.qkv.weight.float(), a.qkv.bias.float(), x.shape[-1]
+    q = ((x @ W[:D].T + b[:D]) * a.scale).view(*x.shape[:2], H, -1).transpose(1, 2)
+    k = (x @ W[D:2 * D].T + b[D:2 * D]).view(*x.shape[:2], H, -1).transpose(1, 2)
+    w = (q @ k.transpose(-1, -2)).softmax(-1)                   # (B*196, H, 8, 8)
+    return w.view(-1, n_spatial, H, *w.shape[-2:]).mean(1).half()
+
+
 def attn_frames(st, n_frames=12, H=12):
     """(B, H, T, T) attention mass from query position to key position, per head, from the stored LN'd input."""
+    if st["mname"] == "timesformer":
+        return attn_frames_tf(st, H)
     x = st["attn_in"].float()
     q, k = scaled_qk(st, x, H)
     B, N, _ = x.shape
@@ -308,7 +331,7 @@ def run_cond(cfg, st, rows, arms, comb, cond, base_only=False):
 def main(cfg):
     cfg["out_dir"].mkdir(parents=True, exist_ok=True)
     rows, arms = clip_table(cfg), arm_rows(cfg)
-    comb = json.load(open(cfg["extra_sets"]))[str(cfg["layer"])]["comb"]
+    comb = json.load(open(cfg["extra_sets"]))[str(cfg["layer"])].get("comb", [])   # TF sets json has no comb set
     rows.to_csv(cfg["out_dir"] / "clips.csv", index=False)
     pd.DataFrame([{"row": j, "arm": a, "k": len(f), "features": ",".join(map(str, f))}
                   for j, (a, f) in enumerate(arms)]).to_csv(cfg["out_dir"] / "arms.csv", index=False)
