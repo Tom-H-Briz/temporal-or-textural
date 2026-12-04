@@ -46,7 +46,8 @@ CFG = {
     "noun": os.environ.get("NOUN", ""),               # 18/11/26: clips = the noun's object-contrast sets (pos / neg / test)
     "obj_sets": ROOT / "outputs/analysis/umt_object_contrast/sets.csv",
     "attr_override": [tuple(map(int, t.split(":"))) for t in os.environ.get("ATTR_TARGETS", "").split(",") if t],
-    "conds": ("R", "Rev"), "res_conds": ("C1",) if VM else (),   # res_conds: baseline-only pass, residual sums only
+    "conds": tuple(os.environ.get("CONDS", "R,Rev").split(",")),   # 04/12/26: CONDS=R,Swap for the VM #4775 run
+    "res_conds": tuple(c for c in os.environ.get("RES_CONDS", "C1" if VM else "").split(",") if c),   # baseline-only, residual sums
     "n_pos": 8 if VM else 12, "n_tok": 1568 if VM else 2352, "d_model": 768, "n_heads": 12,
     "labels_path": os.environ.get("LABELS_PATH", str(ROOT / "data/ssv2/labels/labels.json")),
     "video_dir": os.environ.get("VIDEO_DIR", str(ROOT / "data/ssv2_val_set")),

@@ -59,7 +59,7 @@ def layer_path(cfg, key):
 def loader(cfg, st, rows, cond):
     """Batch-1 (pv, row-index) loader. UMT: umt_mlm_feature_contrast's (R / C). VM / TF:
     umt_vision_pair_contrast's (R / C1 / C) with row indices as labels, so done-tracking still works."""
-    known = ("R", "C", "C1", "Rev", "Rev1", "Dup0", "Dup1")   # 27/11: unknown conds used to run silently as R
+    known = ("R", "C", "C1", "Rev", "Rev1", "Swap", "Dup0", "Dup1")   # 27/11: unknown conds used to run silently as R
     assert cond in known, f"unknown condition {cond!r}; expected one of {known}"
     if cfg["model"] == "umt":
         from umt_mlm_feature_contrast import clip_loader
@@ -80,6 +80,9 @@ def condition(pv, cond):
     if cond == "Rev1":
         B, T = pv.shape[:2]
         return pv.reshape(B, T // 2, 2, *pv.shape[2:]).flip(1).reshape(pv.shape)
+    if cond == "Swap":                                 # 04/12/26 VM: frames swapped inside every tubelet (= weights A -> -A)
+        B, T = pv.shape[:2]
+        return pv.reshape(B, T // 2, 2, *pv.shape[2:]).flip(2).reshape(pv.shape)
     from umt_vision_pair_contrast import apply_condition
     return apply_condition(pv, cond)
 

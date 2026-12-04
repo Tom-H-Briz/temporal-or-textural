@@ -1,0 +1,82 @@
+"""04/12/26: L5 ablation arms for one L9 target's reliance on its timing signals (#4250 UMT, #4775 VM, like for like).
+Top-N positive inputs of the target's raw-stream L5 attribution (11/11 raw runs, home clips) bucketed by segment:
+pe = s1 of the PE spectrum; tub (VM only) = t1 of the Duplicate spectrum; con = neither. A latent in s1 and t1 sits
+in both arms. Every non-empty subset of arms is written as one arm (union), plus mass-matched controls: one per input,
+nearest mean L5 clip-total mass (696-clip characterise R files), heaviest first, no replacement, pool = active latents
+outside the target's top N (umt_bridge_phase3.mass_controls rule). Written into {umt,vm}_clock_downstream_sets.json
+layer 5 as f<target>_<arm>[_ctrl].   Usage: uv run python src/stage3_analysis/timing_arms.py"""
+import itertools
+import json
+import sys
+from pathlib import Path
+import numpy as np
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "src" / "stage3_analysis")]
+from umt_bridge_phase3 import mass_controls
+
+A = ROOT / "outputs/analysis"
+CFG = dict(top_n=20, targets={"umt": (9, 4250), "vm": (9, 4775)}, run=A / "{}_clock_downstream_L5_raw",
+           spectrum=A / "pe_spectrum/spectrum.parquet", dup=A / "pe_spectrum/dup_spectrum.parquet",
+           mass=A / "{}_layer_pe_characterise/L5.npz", sets=ROOT / "src/stage3_analysis/{}_clock_downstream_sets.json")
+
+
+def top_inputs(m):
+    """Top-N latent ids of the target's L5 attribution, mean over its home clips."""
+    d, (lay, t) = Path(str(CFG["run"]).format(m)), CFG["targets"][m]
+    a, tg = np.load(d / "attr_R.npy", mmap_mode="r"), np.load(d / "attr_tg_R.npy")
+    ci, ki = np.where((tg[:, :, 0] == lay) & (tg[:, :, 1] == t))
+    A = np.stack([a[c, k].astype(np.float32).sum(0) for c, k in zip(ci, ki)]).mean(0)[:-1]   # last col = remainder
+    top = np.argsort(-A)[:CFG["top_n"]]
+    print(f"{m} #{t}: {len(ci)} home clips, top {CFG['top_n']} hold {A[top].sum() / np.clip(A, 0, None).sum():.1%}")
+    return top
+
+
+def buckets(m, top):
+    """{arm: latents}: pe = s1, tub = t1 (VM), con = neither; s1 and t1 -> in both pe and tub."""
+    seg = pd.read_parquet(CFG["spectrum"]).query("model == @m and L == 5").set_index("latent").seg
+    pe = [int(f) for f in top if seg.get(f) == "s1"]
+    tub = []
+    if m == "vm":
+        dseg = pd.read_parquet(CFG["dup"]).query("L == 5").set_index("latent").dup_seg
+        tub = [int(f) for f in top if dseg.get(f) == "t1"]
+    return {k: v for k, v in dict(pe=pe, tub=tub, con=[int(f) for f in top if f not in pe + tub]).items() if v}
+
+
+def controls(m, top):
+    """{input latent: its control}: nearest mean L5 clip-total mass, heaviest input first, pool outside the top N."""
+    z = np.load(Path(str(CFG["mass"]).format(m)))
+    x = z["R"].astype(np.float32) + z["R_massive"].astype(np.float32) if "R_massive" in z.files else z["R"]
+    mass = x.astype(np.float32).sum(1).mean(0)                       # mean clip total per latent, all tokens
+    pool = set(np.where(mass > 0)[0].tolist()) - set(top.tolist())
+    ctrl, gap = mass_controls(mass, np.array(top), None, None, pool=pool)
+    print(f"   controls: max relative mass gap {gap.max():.3f}, median {np.median(gap):.3f}")
+    return dict(zip(top.tolist(), ctrl.tolist()))
+
+
+def subsets(arms, ctrl, t):
+    """Every non-empty subset of arms as one union arm, and its control (the members' controls)."""
+    out = {}
+    for r in range(1, len(arms) + 1):
+        for ks in itertools.combinations(arms, r):
+            feats = list(dict.fromkeys(f for k in ks for f in arms[k]))   # in two arms -> ablated once
+            out[f"f{t}_{'_'.join(ks)}"], out[f"f{t}_{'_'.join(ks)}_ctrl"] = feats, [ctrl[f] for f in feats]
+    return out
+
+
+def main():
+    for m in CFG["targets"]:
+        t = CFG["targets"][m][1]
+        top = top_inputs(m)
+        arms = buckets(m, top)
+        for k, v in arms.items():
+            print(f"   {k} ({len(v)}): {v}")
+        new = subsets(arms, controls(m, top), t)
+        p = Path(str(CFG["sets"]).format(m)); s = json.load(open(p))
+        s["5"].update(new); json.dump(s, open(p, "w"))
+        print(f"   wrote {len(new)} arms to {p.name}: ARMS={','.join(new)}")
+
+
+if __name__ == "__main__":
+    main()
