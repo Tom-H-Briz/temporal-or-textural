@@ -47,11 +47,13 @@ def load_decoder(cfg):
 
 
 def project(cfg, dec, blk):
-    """Per-head query / key vectors of every feature, (F, H, d_head), and the default pull (H, F)."""
+    """Per-head query / key vectors of every feature, (F, H, d_head), and the default pull (H, F).
+    Key-side constants (beta W_K and the key bias b_K, nonzero in TimeSformer) are left out on purpose: q_f . b_K is
+    the same for every key a query sees, so softmax ignores it (04/12/26: in TF it was 2.3-3.3x the pair term)."""
     d = blk["gamma"] * (dec - dec.mean(dim=1, keepdim=True))    # LayerNorm-folded directions
     H = cfg["n_heads"]
     q = (d @ blk["Wq"].T).reshape(len(d), H, -1)
-    k = (d @ blk["Wk"].T).reshape(len(d), H, -1)
+    k = (d @ blk["Wk"].T).reshape(len(d), H, -1)                  # no key bias: softmax-invariant
     u = (blk["beta"] @ blk["Wq"].T + blk["bq"]).reshape(H, -1)   # constant query part
     pull = torch.einsum("fhd,hd->hf", k, u)
     return q, k, pull
