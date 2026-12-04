@@ -19,7 +19,9 @@ from umt_bridge_phase3 import mass_controls
 A = ROOT / "outputs/analysis"
 CFG = dict(top_n=20, targets={"umt": (9, 4250), "vm": (9, 4775)}, run=A / "{}_clock_downstream_L5_raw",
            spectrum=A / "pe_spectrum/spectrum.parquet", dup=A / "pe_spectrum/dup_spectrum.parquet",
-           mass=A / "{}_layer_pe_characterise/L5.npz", sets=ROOT / "src/stage3_analysis/{}_clock_downstream_sets.json")
+           mass=A / "{}_layer_pe_characterise/L5.npz", sets=ROOT / "src/stage3_analysis/{}_clock_downstream_sets.json",
+           spikes={"vm": "spikes"},                              # 04/12: VM position-locked spikes get their own arm
+           timing_sets={"vm": ("spikes", "others"), "umt": ("clock",)})   # sets-json timing sets kept out of controls
 
 
 def top_inputs(m):
@@ -34,22 +36,35 @@ def top_inputs(m):
 
 
 def buckets(m, top):
-    """{arm: latents}: pe = s1, tub = t1 (VM), con = neither; s1 and t1 -> in both pe and tub."""
+    """{arm: latents}: spk = position-locked spikes (VM, 11/11 set), pe = other s1, tub = t1 (VM), con = none of these;
+    a latent that is both s1 / spike and t1 sits in both arms."""
     seg = pd.read_parquet(CFG["spectrum"]).query("model == @m and L == 5").set_index("latent").seg
-    pe = [int(f) for f in top if seg.get(f) == "s1"]
+    sets = json.load(open(str(CFG["sets"]).format(m)))["5"]
+    spk = [int(f) for f in top if m in CFG["spikes"] and f in sets[CFG["spikes"][m]]]
+    pe = [int(f) for f in top if seg.get(f) == "s1" and f not in spk]
     tub = []
     if m == "vm":
         dseg = pd.read_parquet(CFG["dup"]).query("L == 5").set_index("latent").dup_seg
         tub = [int(f) for f in top if dseg.get(f) == "t1"]
-    return {k: v for k, v in dict(pe=pe, tub=tub, con=[int(f) for f in top if f not in pe + tub]).items() if v}
+    con = [int(f) for f in top if f not in spk + pe + tub]
+    return {k: v for k, v in dict(spk=spk, pe=pe, tub=tub, con=con).items() if v}
+
+
+def timing_latents(m):
+    """Every L5 timing latent kept out of the control pool: s1, t1 (VM) and the sets-json timing sets."""
+    out = set(pd.read_parquet(CFG["spectrum"]).query("model == @m and L == 5 and seg == 's1'").latent.tolist())
+    if m == "vm":
+        out |= set(pd.read_parquet(CFG["dup"]).query("L == 5 and dup_seg == 't1'").latent.tolist())
+    sets = json.load(open(str(CFG["sets"]).format(m)))["5"]
+    return out | {f for k in CFG["timing_sets"][m] for f in sets[k]}
 
 
 def controls(m, top):
-    """{input latent: its control}: nearest mean L5 clip-total mass, heaviest input first, pool outside the top N."""
+    """{input latent: its control}: nearest mean L5 clip-total mass, heaviest first, pool outside top N and timing."""
     z = np.load(Path(str(CFG["mass"]).format(m)))
     x = z["R"].astype(np.float32) + z["R_massive"].astype(np.float32) if "R_massive" in z.files else z["R"]
     mass = x.astype(np.float32).sum(1).mean(0)                       # mean clip total per latent, all tokens
-    pool = set(np.where(mass > 0)[0].tolist()) - set(top.tolist())
+    pool = set(np.where(mass > 0)[0].tolist()) - set(top.tolist()) - timing_latents(m)   # 04/12: no timing in controls
     ctrl, gap = mass_controls(mass, np.array(top), None, None, pool=pool)
     print(f"   controls: max relative mass gap {gap.max():.3f}, median {np.median(gap):.3f}")
     return dict(zip(top.tolist(), ctrl.tolist()))
@@ -74,6 +89,7 @@ def main():
             print(f"   {k} ({len(v)}): {v}")
         new = subsets(arms, controls(m, top), t)
         p = Path(str(CFG["sets"]).format(m)); s = json.load(open(p))
+        s["5"] = {k: v for k, v in s["5"].items() if not k.startswith(f"f{t}_")}   # 04/12: replace earlier arms
         s["5"].update(new); json.dump(s, open(p, "w"))
         print(f"   wrote {len(new)} arms to {p.name}: ARMS={','.join(new)}")
 
