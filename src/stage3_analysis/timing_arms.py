@@ -36,8 +36,8 @@ def top_inputs(m):
 
 
 def buckets(m, top):
-    """{arm: latents}: spk = position-locked spikes (VM, 11/11 set), pe = other s1, tub = t1 (VM), con = none of these;
-    a latent that is both s1 / spike and t1 sits in both arms."""
+    """{arm: latents}: spk = position-locked spikes (VM, 11/11 set), pe = other s1 (graded), tub = t1 (VM), then the
+    rest by PE segment: mix = s2-s4, con = s5. A latent that is both s1 / spike and t1 sits in both arms."""
     seg = pd.read_parquet(CFG["spectrum"]).query("model == @m and L == 5").set_index("latent").seg
     sets = json.load(open(str(CFG["sets"]).format(m)))["5"]
     spk = [int(f) for f in top if m in CFG["spikes"] and f in sets[CFG["spikes"][m]]]
@@ -46,8 +46,20 @@ def buckets(m, top):
     if m == "vm":
         dseg = pd.read_parquet(CFG["dup"]).query("L == 5").set_index("latent").dup_seg
         tub = [int(f) for f in top if dseg.get(f) == "t1"]
-    con = [int(f) for f in top if f not in spk + pe + tub]
-    return {k: v for k, v in dict(spk=spk, pe=pe, tub=tub, con=con).items() if v}
+    rest = [int(f) for f in top if f not in spk + pe + tub]
+    mix = [f for f in rest if seg.get(f) in ("s2", "s3", "s4")]      # 09/12 user: s2-s4 = mixed, s5 = content
+    con = [f for f in rest if f not in mix]
+    return {k: v for k, v in dict(spk=spk, pe=pe, tub=tub, mix=mix, con=con).items() if v}
+
+
+def tub_split(m, arms):
+    """09/12 branch (VM): the tubelet arm split by PE segment into ts1 / tmix (s2-s4) / tcon (s5); #3486 (s1 and t1)
+    stays in pe as well (user). Its 7 subsets give a nested split of the tubelet group's Shapley share."""
+    seg = pd.read_parquet(CFG["spectrum"]).query("model == @m and L == 5").set_index("latent").seg
+    t = arms.get("tub", [])
+    out = dict(ts1=[f for f in t if seg.get(f) == "s1"], tmix=[f for f in t if seg.get(f) in ("s2", "s3", "s4")],
+               tcon=[f for f in t if seg.get(f) == "s5"])
+    return {k: v for k, v in out.items() if v}
 
 
 def timing_latents(m):
@@ -87,7 +99,8 @@ def main():
         arms = buckets(m, top)
         for k, v in arms.items():
             print(f"   {k} ({len(v)}): {v}")
-        new = subsets(arms, controls(m, top), t)
+        ctrl = controls(m, top)
+        new = subsets(arms, ctrl, t) | subsets(tub_split(m, arms), ctrl, t)   # 09/12: + tubelet branch (empty for UMT)
         p = Path(str(CFG["sets"]).format(m)); s = json.load(open(p))
         s["5"] = {k: v for k, v in s["5"].items() if not k.startswith(f"f{t}_")}   # 04/12: replace earlier arms
         s["5"].update(new); json.dump(s, open(p, "w"))

@@ -12,10 +12,12 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[2]
 A = ROOT / "outputs/analysis"
-CFG = dict(runs={"vm": dict(dir=A / "vm_timing_arms_4775_L5_meanproj_v2", target=4775, home=45, partner=43, gate="Swap"),
-                 "umt": dict(dir=A / "umt_timing_arms_4250_L5_meanproj_v2", target=4250, home=43, partner=45, gate="Rev")},
+V = "v3"   # 09/12: v3 = mix / con split + VM tubelet branch (slurm/submit_timing_arms_v3.sh); v2 = 04/12 run
+CFG = dict(runs={"vm": dict(dir=A / f"vm_timing_arms_4775_L5_meanproj_{V}", target=4775, home=45, partner=43, gate="Swap"),
+                 "umt": dict(dir=A / f"umt_timing_arms_4250_L5_meanproj_{V}", target=4250, home=43, partner=45, gate="Rev")},
            n_boot=1000, seed=0, routing_heads=dict(same=(6, 9, 10, 11), next=(1,), prev=(2,)),   # VM block 6, 11/11
-           min_correct=20, out=A / "timing_arms")   # top-1 kept needs >= 20 base-correct clips
+           min_correct=20, out=A / ("timing_arms" if V == "v2" else f"timing_arms_{V}"),   # >= 20 base-correct clips
+           branch=("ts1", "tmix", "tcon"))          # 09/12: tubelet-branch keys, kept out of the main Shapley game
 
 
 def load(r, cond):
@@ -69,9 +71,13 @@ def target_tables(m, r, cfg):
     keys = sorted({k for a in D for k in key(a)})
     rows = [dict(model=m, target=r["target"], arm=a, ctrl=a.endswith("_ctrl"), drop=ci(x)) for a, x in D.items()]
     sh = []
+    main_k, br_k = [k for k in keys if k not in cfg["branch"]], [k for k in keys if k in cfg["branch"]]
     for c in (False, True):
         v = {frozenset(): 0} | {key(a): x for a, x in D.items() if a.endswith("_ctrl") == c}
-        S = shapley(v, keys); S["unexplained"] = 100 - v[frozenset(keys)]
+        S = shapley(v, main_k); S["unexplained"] = 100 - v[frozenset(main_k)]
+        if br_k and not c:     # 09/12 branch: tub's share split by its sub-buckets' Shapley (nested; not for controls)
+            B = shapley(v, br_k)
+            S |= {f"tub:{k}": S["tub"] * B[k] / v[frozenset(br_k)] for k in br_k}
         sh += [dict(model=m, target=r["target"], ctrl=c, part=k, share=ci(x)) for k, x in S.items()]
     return pd.DataFrame(rows), pd.DataFrame(sh), int(home.sum())
 
