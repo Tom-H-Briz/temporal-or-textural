@@ -78,7 +78,9 @@ def target_tables(m, r, cfg):
         if br_k and not c:     # 09/12 branch: tub's share split by its sub-buckets' Shapley (nested; not for controls)
             B = shapley(v, br_k)
             S |= {f"tub:{k}": S["tub"] * B[k] / v[frozenset(br_k)] for k in br_k}
-        sh += [dict(model=m, target=r["target"], ctrl=c, part=k, share=ci(x)) for k, x in S.items()]
+        tot = v[frozenset(main_k)]     # 09/12 user: share_top20 = % of the top-20 removal's effect (groups sum to 100)
+        sh += [dict(model=m, target=r["target"], ctrl=c, part=k, share=ci(x),
+                    share_top20=ci(100 * x / tot) if k != "unexplained" and not c else "") for k, x in S.items()]
     return pd.DataFrame(rows), pd.DataFrame(sh), int(home.sum())
 
 
