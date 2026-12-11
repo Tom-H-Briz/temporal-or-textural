@@ -9,9 +9,10 @@ import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[2]
-CFG = {"model": os.environ.get("MODEL", "umt"), "xs": (0.05, 0.10),
+CFG = {"model": os.environ.get("MODEL", "umt"),
+       "xs": tuple(float(x) for x in os.environ.get("XS", "0.05,0.10").split(",")),   # 11/12: XS=0.15 for the 15% arms
        "spectrum": ROOT / "outputs/analysis/pe_spectrum/spectrum.parquet",
-       "out": ROOT / "outputs/analysis/{m}_spectrum_ablation",
+       "out": ROOT / os.environ.get("OUT", "outputs/analysis/{m}_spectrum_ablation"),   # 11/12: own dir, keeps the 5/10% sets
        "order_sens": ROOT / "outputs/analysis/frozen_pe_real/latents_tf_L{L}.csv"}   # frame lock lost under frozen PE
 
 
