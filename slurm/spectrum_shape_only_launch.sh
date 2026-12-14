@@ -11,9 +11,11 @@
 SETS=${SETS-_shape}; V=${V:-_shape}
 SPECS=("umt umt R umt_spectrum_ablation_meanproj" "videomae vm Dup0+Dup1 vm_spectrum_ablation_meanproj_dup" "timesformer tf R tf_spectrum_ablation_meanproj")
 [ "${VM_R:-0}" = 1 ] && SPECS=("videomae vm R vm_spectrum_ablation_meanproj")
+# 14/12 order-lost ranking, UMT + VM Dup only:  MODELS="umt vm" SETS=_count_orderlost V=_count_orderlost bash slurm/spectrum_shape_only_launch.sh
 for L in 5 7 9; do
     for spec in "${SPECS[@]}"; do
         set -- $spec
+        case " ${MODELS:-umt vm tf} " in *" $2 "*) ;; *) continue ;; esac   # 14/12: MODELS="umt vm" skips TF
         E="ALL,MODEL=$1,LAYER=$L,SPLICE=0,RAW_OP=meanproj,CONDS=$3,GATE=base,SETS_CSV=outputs/analysis/$2_spectrum_ablation$SETS/sets_L$L.csv,OUT_DIR=outputs/analysis/$4${V}_L$L"
         J=$(sbatch --parsable --export=$E,MODE=ablate slurm/umt_layer_positional_ablation.sh)
         echo $2 L$L sets $2_spectrum_ablation$SETS out $4${V}_L$L ablate $J summarise $(sbatch --parsable --dependency=afterok:$J --time=00:30:00 --export=$E,MODE=summarise slurm/umt_layer_positional_ablation.sh)

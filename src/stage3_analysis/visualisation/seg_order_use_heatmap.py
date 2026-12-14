@@ -9,6 +9,7 @@ CFG = {"runs": [("umt", "", "UMT"), ("vm", "_dup", "VM + Dup"), ("tf", "", "TF")
        "arm": os.environ.get("ARM", "_10"),   # 14/12: VARIANT=_count ARM=_k10 -> fixed-k arms (one k per figure)
        # + a 'rand' column (one random C75 k-set, the subspace-size null); csv / png named seg_heatmap_count_k10
        "cmap": LinearSegmentedColormap.from_list("div", ["#1c6fd1", "#c9dff7", "#f4f4f4", "#f8c9c4", "#d6331f"])}
+MODELS = os.environ.get("MODELS", "umt vm tf").split()   # 14/12: MODELS="umt vm" for the order-lost runs
 K = CFG["arm"].startswith("_k")                   # fixed-k sweep run
 TAG = CFG["var"] + (CFG["arm"] if K else "")
 
@@ -19,7 +20,7 @@ def cell(x, y, rng):
 
 
 rows = []
-for m, dup, name in CFG["runs"]:
+for m, dup, name in [r for r in CFG["runs"] if r[0] in MODELS]:
     s = pd.read_csv(f"{A}/shuffle_logit_order_use/{m}_shuffle_by_class.csv").set_index("class_id").shuffle_logit_drop
     for L in CFG["layers"]:
         t = pd.read_csv(f"{A}/{m}_spectrum_ablation_meanproj{dup}{CFG['var']}_L{L}/gate_base/summary_by_class.csv")
@@ -46,7 +47,7 @@ for i in range(R.shape[0]):
         if np.isnan(R.iat[i, j]): ax.text(j, i, "n/a", ha="center", va="center", fontsize=9, color="#808080"); continue
         ax.text(j, i, f"{R.iat[i, j]:+.2f}", ha="center", va="center", fontsize=10,
                 fontweight="bold" if SG.iat[i, j] else "normal", color="#1a1a1a" if SG.iat[i, j] else "#808080")
-for y in (2.5, 5.5): ax.axhline(y, color="white", lw=4)
+for y in (2.5, 5.5)[:len(MODELS) - 1]: ax.axhline(y, color="white", lw=4)
 if CFG["low_ap"]: ax.axvline(1.5, color="white", lw=6)
 ax.set_xticks(range(len(COLS)), (["s1\ntop AP", "s1\nlow AP\n(control)"] if CFG["low_ap"] else ["s1\nmost PE-\nsensitive"]) + ["s2", "s3", "s4", "s5\nleast"] + (["random\nC75"] if K else [])); ax.set_yticks(range(len(R)), R.index)
 ax.tick_params(length=0); ax.xaxis.tick_top()

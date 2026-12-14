@@ -15,6 +15,7 @@ CFG = {"model": os.environ.get("MODEL", "umt"),
        "out": ROOT / os.environ.get("OUT", "outputs/analysis/{m}_spectrum_ablation"),   # 11/12: own dir, keeps the 5/10% sets
        "order_sens": ROOT / "outputs/analysis/frozen_pe_real/latents_tf_L{L}.csv",   # frame lock lost under frozen PE
        "rank": os.environ.get("RANK", "both"),   # 14/12: RANK=shape -> segments on mag_lost alone (shape-only heatmap)
+       # 14/12: RANK=orderlost -> segments on order_full - order_frozen (frozen_pe_real), UMT / VM only
        # 14/12 COUNT=1: fixed-k sweep, no AP-mass matching (use with OUT=outputs/analysis/{m}_spectrum_ablation_count).
        "count": os.environ.get("COUNT", "0") == "1",
        "ks": tuple(int(k) for k in os.environ.get("KS", "5,10,20").split(",")), "seed": 0}
@@ -24,6 +25,19 @@ def shape_segs(g):
     """Five 20% segments on the mag_lost percentile alone, same cut rule as pe_spectrum.rank_seg."""
     p = g.mag_lost.rank(pct=True)
     return pd.cut(p, [0, .2, .4, .6, .8, 1], labels=["s5", "s4", "s3", "s2", "s1"]).astype(str)
+
+
+def orderlost_segs(S, model):
+    """14/12 RANK=orderlost: segments on order lost under the frozen time PE (order_full - order_frozen, frozen_pe_real).
+    C75 latents with no order value (frozen_pe_real kept latents active on >=50% of clips) are dropped (user 14/12),
+    so the random null in COUNT=1 also draws from this reduced pool."""
+    out = []
+    for L, g in S.groupby("L"):
+        o = pd.read_csv(str(CFG["order_sens"]).replace("_tf_", f"_{model}_").format(L=L)).set_index("latent")
+        ol = (o.order_full - o.order_frozen).reindex(g.latent.values)
+        g = g.assign(order_lost=ol.values).dropna(subset=["order_lost"])
+        out.append(g.assign(seg=shape_segs(g.rename(columns={"mag_lost": "_m", "order_lost": "mag_lost"}))))
+    return pd.concat(out)
 
 
 def pick(h, tot, x):
@@ -50,6 +64,8 @@ def main(model, xs):
     S = pd.read_parquet(CFG["spectrum"]).query("model == @model")
     if CFG["rank"] == "shape":
         S = S.assign(seg=S.groupby("L", group_keys=False).apply(shape_segs))
+    if CFG["rank"] == "orderlost":
+        S = orderlost_segs(S, model)
     out = Path(str(CFG["out"]).format(m=model)); out.mkdir(parents=True, exist_ok=True)
     for L, g in S.groupby("L"):
         rows = count_rows(g) if CFG["count"] else []
