@@ -73,7 +73,8 @@ def main(cfg):
             acc[L].setdefault(key, []).append(p)
             acc[L].setdefault(f"{key}_massive", []).append(pm)          # excluded tokens: ordinary + massive = all
             acc[L].setdefault(f"n_massive_{key}", []).append(nm)
-    ins, fr = inputs(cfg), "1" in (os.environ.get("FROZEN_REAL"), os.environ.get("ZERO_REAL"))   # real clips only
+    sp = os.environ.get("SPLIT_REAL", "")                           # 14/12: one PE-split cond (e.g. notime_n) on real clips, R only
+    ins, fr = inputs(cfg), "1" in (os.environ.get("FROZEN_REAL"), os.environ.get("ZERO_REAL")) or bool(sp)   # real clips only
     if os.environ.get("SPLIT_PE") == "1":                          # 25/11: blank + synth under the PE split
         for c in SPLIT:
             for n in ("blank",) + tuple(cfg["clips"]):
@@ -94,9 +95,9 @@ def main(cfg):
     for n in () if fr else cfg["clips"]:
         add("synth", run_layers(model, saes, ins[n], pe, cfg))
     fk = os.environ.get("FROZEN_K", "")                              # 25/11: frozen at frame K, R only
-    tag = ("zero" if os.environ.get("ZERO_REAL") == "1" else f"frozen{fk}") if fr else ""   # zero = space+time
+    tag = sp or ("zero" if os.environ.get("ZERO_REAL") == "1" else f"frozen{fk}") if fr else ""   # zero = space+time
     rows, pe_c = clip_rows(cfg), pe_variant(pe, "none" if tag == "zero" else tag) if fr else pe
-    conds = ((f"R_{tag}", "R"),) + (() if fk else ((f"Rev_{tag}", "R"),)) if fr else (("R", "R"), ("C", "C"), ("Rev", "R"))
+    conds = ((f"R_{tag}", "R"),) + (() if fk or sp else ((f"Rev_{tag}", "R"),)) if fr else (("R", "R"), ("C", "C"), ("Rev", "R"))
     for cond, src in conds:                                           # Rev = the R clip with frame order flipped
         for pv, i in clip_loader(rows, dict(LCFG, num_workers=cfg["num_workers"]), src):
             add(cond, run_layers(model, saes, pv.flip(1) if cond.startswith("Rev") else pv, pe_c, cfg))

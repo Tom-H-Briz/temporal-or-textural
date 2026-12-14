@@ -127,12 +127,13 @@ def main(cfg):
     fk = os.environ.get("FROZEN_K", "")                                # 25/11: frozen at tubelet K, R only
     tag = f"frozen{fk}" if os.environ.get("FROZEN_REAL") == "1" else "zero" if os.environ.get("ZERO_REAL") == "1" else ""
     tag = "dup" if os.environ.get("DUP_REAL") == "1" else tag          # 27/11: duplicate inside tubelets, normal PE
+    sp = os.environ.get("SPLIT_REAL", ""); tag = sp or tag             # 14/12: one PE-split cond (e.g. notime_n), R only
     fr = bool(tag)                                                     # 24/11 frozen / 25/11 zeroed PE, real clips only
     for c in () if fr else ("full", "frozen"):
         add(acc, f"blank_{c}", run_layers(model, saes, blank(cfg), pe_variant(pe, c, cfg["n_pos"]), cfg))
     rows = pd.read_csv(cfg["umt_clips"], dtype={"clip_id": str}).head(cfg["max_clips"] or None)
     pe_c = pe_variant(pe, {"zero": "none", "": "full", "dup": "full"}.get(tag, tag), cfg["n_pos"])
-    conds = ((f"R_{tag}",) if fk else (f"R_{tag}", f"Rev_{tag}")) if fr else ("R", "C1", "Rev")
+    conds = ((f"R_{tag}",) if fk or sp else (f"R_{tag}", f"Rev_{tag}")) if fr else ("R", "C1", "Rev")
     conds = ("R_dup0", "R_dup1") if tag == "dup" else conds
     for cond in conds:                                                 # Rev = the R clip, all 16 frames flipped
         for pv, i in loader(rows.clip_id.tolist(), cfg["video_dir"], cond, proc, cfg):
