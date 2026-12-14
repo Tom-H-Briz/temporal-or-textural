@@ -29,8 +29,9 @@ CFG = {
     "timing_csv": "" if VM else str(A / "umt_layer_positional/timing_features_L{c}.csv"),
     "targets": {} if VM else {9: {393: 45, 4250: 43}},          # UMT L9 gated up / down ramps -> home class
     "trace": {} if VM else {7: [2983, 6110, 5621, 5806, 6113], 9: [1540, 5825, 3537, 65, 4903]},
-    "arm": "spikes" if VM else "clock",                         # the timing arm every table leads with
-    "arms_cmp": ["spikes", "others"] if VM else ["clock", "ramp", "positional", "all"],
+    "arm": os.environ.get("ARM", "spikes" if VM else "clock"),  # the timing arm every table leads with (09/12: ARM=)
+    "arms_cmp": [a for a in os.environ.get("ARMS_CMP", "").split(",") if a]
+                or (["spikes", "others"] if VM else ["clock", "ramp", "positional", "all"]),
     "min_mass_pct": 75, "top_n": 25, "n_perm": 10_000, "seed": 0, "norm_mult": 5.0,   # high-norm: > 5 x clip median
 }
 
@@ -282,7 +283,7 @@ def report_rest(cfg, rows, clips, out, cond, sub, mask):
 
 def main(cfg):
     clips, rows = meta(cfg)
-    out = cfg["run_dir"] / "analysis"
+    out = cfg["run_dir"] / ("analysis" if "ARM" not in os.environ else f"analysis_{cfg['arm']}")   # 09/12: own dir per ARM
     out.mkdir(exist_ok=True)
     print(f"{int(clips.done.sum())}/{len(clips)} clips done under R and Rev; arms {list(rows)}")
     for sub, m in subsets(cfg, clips):
