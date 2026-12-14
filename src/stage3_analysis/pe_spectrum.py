@@ -21,8 +21,9 @@ from umt_layer_specificity import CFG as SPEC
 from frozen_pe_real_analyse import rows
 
 A = ROOT / "outputs/analysis"
+TAG = os.environ.get("TAG", "frozen")   # 14/12: TAG=frozenmix -> same spectrum from the frozen-mix sweep (UMT, VM)
 CFG = {
-    "models": ("umt", "vm", "tf"), "layers": (5, 7, 9),
+    "models": ("umt", "vm") if TAG == "frozenmix" else ("umt", "vm", "tf"), "layers": (5, 7, 9),
     "n_k": {"umt": 12, "vm": 8, "tf": 8},
     "ap": {"umt": str(SPEC["dfa"]),
            "vm": str(A / "dfa_mass_delta_vm_c1/dfa_mass_delta_vm_c1_ssv2_all174_thrfix_l{}_job7ep_k64.parquet"),
@@ -31,8 +32,8 @@ CFG = {
     "c75": A / "pe_groups_251126/c75_latents.parquet",
     "ref": A / "pe_groups_251126/spectrum_alltok.parquet",
     "arms": A / "pe_groups_251126/arms_mass.csv",
-    "out": A / "pe_spectrum/spectrum.parquet", "tol": 1e-6,
-    "check": os.environ.get("CHECK", "1") == "1",   # CHECK=0: skip the checks vs the exploratory pe_groups_251126 files
+    "out": A / ("pe_spectrum/spectrum.parquet" if TAG == "frozen" else f"pe_spectrum/spectrum_{TAG}.parquet"), "tol": 1e-6,
+    "check": TAG == "frozen" and os.environ.get("CHECK", "1") == "1",   # CHECK=0: skip the checks vs pe_groups_251126 files
 }
 
 
@@ -73,7 +74,8 @@ def frame_cv(x):
 def load_cond(m, L, k):
     """(clip ids, (clips, frames, F) float32, layer shift) for R (k None) or frozen at k, all tokens."""
     d = Path(str(CFG["sweep_dir"]).format(m))
-    pre, key = ("", "R") if k is None else (f"frozen{k or ''}_", f"R_frozen{k or ''}")
+    s = "" if k is None else k if TAG == "frozenmix" else (k or "")   # frozen k=0 file is frozen_; frozenmix0_ is explicit
+    pre, key = ("", "R") if k is None else (f"{TAG}{s}_", f"R_{TAG}{s}")
     z, z5 = np.load(d / f"{pre}L{L}.npz"), np.load(d / f"{pre}L5.npz")
     x = z[key].astype(np.float32)
     if f"{key}_massive" in z.files:

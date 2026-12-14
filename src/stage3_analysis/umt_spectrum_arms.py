@@ -13,7 +13,14 @@ CFG = {"model": os.environ.get("MODEL", "umt"),
        "xs": tuple(float(x) for x in os.environ.get("XS", "0.05,0.10").split(",")),   # 11/12: XS=0.15 for the 15% arms
        "spectrum": ROOT / "outputs/analysis/pe_spectrum/spectrum.parquet",
        "out": ROOT / os.environ.get("OUT", "outputs/analysis/{m}_spectrum_ablation"),   # 11/12: own dir, keeps the 5/10% sets
-       "order_sens": ROOT / "outputs/analysis/frozen_pe_real/latents_tf_L{L}.csv"}   # frame lock lost under frozen PE
+       "order_sens": ROOT / "outputs/analysis/frozen_pe_real/latents_tf_L{L}.csv",   # frame lock lost under frozen PE
+       "rank": os.environ.get("RANK", "both")}   # 14/12: RANK=shape -> segments on mag_lost alone (shape-only heatmap)
+
+
+def shape_segs(g):
+    """Five 20% segments on the mag_lost percentile alone, same cut rule as pe_spectrum.rank_seg."""
+    p = g.mag_lost.rank(pct=True)
+    return pd.cut(p, [0, .2, .4, .6, .8, 1], labels=["s5", "s4", "s3", "s2", "s1"]).astype(str)
 
 
 def pick(h, tot, x):
@@ -25,6 +32,8 @@ def pick(h, tot, x):
 
 def main(model, xs):
     S = pd.read_parquet(CFG["spectrum"]).query("model == @model")
+    if CFG["rank"] == "shape":
+        S = S.assign(seg=S.groupby("L", group_keys=False).apply(shape_segs))
     out = Path(str(CFG["out"]).format(m=model)); out.mkdir(parents=True, exist_ok=True)
     for L, g in S.groupby("L"):
         rows = []
