@@ -6,7 +6,11 @@ A = "outputs/analysis"; S = f"{A}/shuffle_logit_order_use"
 CFG = {"runs": [("umt", "", "UMT"), ("vm", "_dup", "VM + Dup"), ("tf", "", "TF")], "layers": (5, 7, 9),
        "segs": ["s1", "s2", "s3", "s4", "s5"], "n_boot": 2000, "low_ap": False,   # low-AP s1 control column (parked 11/12)
        "var": os.environ.get("VARIANT", ""),   # 14/12: VARIANT=_shape -> shape-only spectrum runs, own csv / png
+       "arm": os.environ.get("ARM", "_10"),   # 14/12: VARIANT=_count ARM=_k10 -> fixed-k arms (one k per figure)
+       # + a 'rand' column (one random C75 k-set, the subspace-size null); csv / png named seg_heatmap_count_k10
        "cmap": LinearSegmentedColormap.from_list("div", ["#1c6fd1", "#c9dff7", "#f4f4f4", "#f8c9c4", "#d6331f"])}
+K = CFG["arm"].startswith("_k")                   # fixed-k sweep run
+TAG = CFG["var"] + (CFG["arm"] if K else "")
 
 
 def cell(x, y, rng):
@@ -19,8 +23,9 @@ for m, dup, name in CFG["runs"]:
     s = pd.read_csv(f"{A}/shuffle_logit_order_use/{m}_shuffle_by_class.csv").set_index("class_id").shuffle_logit_drop
     for L in CFG["layers"]:
         t = pd.read_csv(f"{A}/{m}_spectrum_ablation_meanproj{dup}{CFG['var']}_L{L}/gate_base/summary_by_class.csv")
-        for seg in CFG["segs"]:
-            g = t[t.arm == f"{seg}_10"].set_index("class_id")
+        segs = CFG["segs"] + (["rand"] if K else [])
+        for seg in segs:
+            g = t[t.arm == f"{seg}{CFG['arm']}"].set_index("class_id")
             rho, lo, hi = cell(s[g.index].to_numpy(), -g.d_logit.to_numpy(), np.random.default_rng(0))
             rows.append(dict(run=f"{name} L{L}", seg=seg, rho=rho, lo=lo, hi=hi))
         if not CFG["low_ap"]: continue
@@ -28,9 +33,9 @@ for m, dup, name in CFG["runs"]:
         g = u[u.arm == "s1lo_10"].set_index("class_id")
         rho, lo, hi = cell(s[g.index].to_numpy(), -g.d_logit.to_numpy(), np.random.default_rng(0)) if len(g) else (np.nan,) * 3
         rows.append(dict(run=f"{name} L{L}", seg="s1lo", rho=rho, lo=lo, hi=hi))
-d = pd.DataFrame(rows).round(2); d.to_csv(f"{S}/seg_heatmap{CFG['var']}.csv", index=False)
+d = pd.DataFrame(rows).round(2); d.to_csv(f"{S}/seg_heatmap{TAG}.csv", index=False)
 
-COLS = ["s1", "s1lo", "s2", "s3", "s4", "s5"] if CFG["low_ap"] else CFG["segs"]
+COLS = ["s1", "s1lo", "s2", "s3", "s4", "s5"] if CFG["low_ap"] else CFG["segs"] + (["rand"] if K else [])
 R = d.pivot(index="run", columns="seg", values="rho").loc[d.run.unique(), COLS]
 sig = (d.lo > 0) | (d.hi < 0); SG = d.assign(sig=sig).pivot(index="run", columns="seg", values="sig").loc[R.index, COLS]
 fig, ax = plt.subplots(figsize=(7.2 if CFG["low_ap"] else 6.2, 5.6))
@@ -43,8 +48,8 @@ for i in range(R.shape[0]):
                 fontweight="bold" if SG.iat[i, j] else "normal", color="#1a1a1a" if SG.iat[i, j] else "#808080")
 for y in (2.5, 5.5): ax.axhline(y, color="white", lw=4)
 if CFG["low_ap"]: ax.axvline(1.5, color="white", lw=6)
-ax.set_xticks(range(len(COLS)), (["s1\ntop AP", "s1\nlow AP\n(control)"] if CFG["low_ap"] else ["s1\nmost PE-\nsensitive"]) + ["s2", "s3", "s4", "s5\nleast"]); ax.set_yticks(range(len(R)), R.index)
+ax.set_xticks(range(len(COLS)), (["s1\ntop AP", "s1\nlow AP\n(control)"] if CFG["low_ap"] else ["s1\nmost PE-\nsensitive"]) + ["s2", "s3", "s4", "s5\nleast"] + (["random\nC75"] if K else [])); ax.set_yticks(range(len(R)), R.index)
 ax.tick_params(length=0); ax.xaxis.tick_top()
 for sp in ax.spines.values(): sp.set_visible(False)
-ax.set_xlabel("ρ, segment removal damage vs shuffle damage (35 classes, 10% AP)\nbold = 95% CI excludes 0; red follows order use, blue reverses it", fontsize=9)
-fig.tight_layout(); fig.savefig(f"{S}/seg_heatmap{CFG['var']}.png", dpi=160)
+ax.set_xlabel("ρ, segment removal damage vs shuffle damage (35 classes, " + (f"top {CFG['arm'][2:]} by AP" if K else "10% AP") + ")\nbold = 95% CI excludes 0; red follows order use, blue reverses it", fontsize=9)
+fig.tight_layout(); fig.savefig(f"{S}/seg_heatmap{TAG}.png", dpi=160)

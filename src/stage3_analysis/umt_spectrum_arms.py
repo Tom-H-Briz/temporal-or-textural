@@ -14,7 +14,10 @@ CFG = {"model": os.environ.get("MODEL", "umt"),
        "spectrum": ROOT / "outputs/analysis/pe_spectrum/spectrum.parquet",
        "out": ROOT / os.environ.get("OUT", "outputs/analysis/{m}_spectrum_ablation"),   # 11/12: own dir, keeps the 5/10% sets
        "order_sens": ROOT / "outputs/analysis/frozen_pe_real/latents_tf_L{L}.csv",   # frame lock lost under frozen PE
-       "rank": os.environ.get("RANK", "both")}   # 14/12: RANK=shape -> segments on mag_lost alone (shape-only heatmap)
+       "rank": os.environ.get("RANK", "both"),   # 14/12: RANK=shape -> segments on mag_lost alone (shape-only heatmap)
+       # 14/12 COUNT=1: fixed-k sweep, no AP-mass matching (use with OUT=outputs/analysis/{m}_spectrum_ablation_count).
+       "count": os.environ.get("COUNT", "0") == "1",
+       "ks": tuple(int(k) for k in os.environ.get("KS", "5,10,20").split(",")), "seed": 0}
 
 
 def shape_segs(g):
@@ -30,18 +33,31 @@ def pick(h, tot, x):
     return h.head(n) if n else h.iloc[:0]
 
 
+def count_rows(g):
+    """14/12 COUNT=1: for each k in KS (same everywhere), every segment gives its top-k by AP (AP = ranking only)
+    as s{n}_k{k}, plus one random k-set from all C75 latents (rand_k{k}) as the subspace-size null."""
+    rng = np.random.default_rng(CFG["seed"])
+    rows = []
+    for k in CFG["ks"]:
+        for s in ("s1", "s2", "s3", "s4", "s5"):
+            h = g[g.seg == s].sort_values("ap", ascending=False).head(k)
+            rows += [dict(feature=int(f), arm=f"{s}_k{k}") for f in h.latent]
+        rows += [dict(feature=int(f), arm=f"rand_k{k}") for f in rng.choice(g.latent.values, k, replace=False)]
+    return rows
+
+
 def main(model, xs):
     S = pd.read_parquet(CFG["spectrum"]).query("model == @model")
     if CFG["rank"] == "shape":
         S = S.assign(seg=S.groupby("L", group_keys=False).apply(shape_segs))
     out = Path(str(CFG["out"]).format(m=model)); out.mkdir(parents=True, exist_ok=True)
     for L, g in S.groupby("L"):
-        rows = []
+        rows = count_rows(g) if CFG["count"] else []
         for s in ("s1", "s2", "s3", "s4", "s5"):
             h = g[g.seg == s].sort_values("ap", ascending=False)
-            for x in xs:
+            for x in () if CFG["count"] else xs:
                 rows += [dict(feature=int(f), arm=f"{s}_{round(x * 100)}") for f in pick(h, g.ap.sum(), x).latent]
-        if model == "tf":                         # 27/11 user: TF all-time-sensitive arm = 24/11 order-sensitive latents
+        if model == "tf" and not CFG["count"]:                       # 27/11 user: TF all-time-sensitive arm = 24/11 order-sensitive latents
             o = pd.read_csv(str(CFG["order_sens"]).format(L=L))
             rows += [dict(feature=int(f), arm="time_all") for f in o.latent[o.order_sensitive.astype(bool)]]
         t = pd.DataFrame(rows)
