@@ -53,6 +53,14 @@ def pe_split(p, cond):
     return q * p.norm(dim=-1, keepdim=True) / q.norm(dim=-1, keepdim=True) if cond.endswith("_n") else q
 
 
+def frozen_mix(p, k):
+    """(T, 196, D) PE with only the interaction frozen at frame k (14/12): mean + a_t + b_p + ab_kp. Time and space
+    terms kept; the per-frame phase shift of the spatial pattern removed. frozen-k = this + freezing a_t too."""
+    mu = p.mean((0, 1), keepdim=True)
+    c = p - p.mean(1, keepdim=True) - p.mean(0, keepdim=True) + mu      # interaction ab_tp
+    return p - c + c[k:k + 1]
+
+
 def pe_variant(pe, cond):
     """(1, 2352, 768) PE under one condition; frames are blocks of 196 tokens (frame-major)."""
     p = pe.reshape(12, 196, -1)
@@ -62,6 +70,8 @@ def pe_variant(pe, cond):
         p = p[:1].expand(12, -1, -1)
     elif cond == "reversed":
         p = p.flip(0)
+    elif cond.startswith("frozenmix"):                    # 14/12: interaction only frozen at frame K (before frozenK)
+        p = frozen_mix(p, int(cond[9:]))
     elif cond.startswith("frozen"):                       # 25/11: frozenK = frame K's PE on all 12 frames
         k = int(cond[6:])
         p = p[k:k + 1].expand(12, -1, -1)

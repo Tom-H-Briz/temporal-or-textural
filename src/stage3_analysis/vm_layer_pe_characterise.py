@@ -39,6 +39,9 @@ def load_all(cfg):
 def pe_variant(pe, cond, n_pos=8):
     """(1, 1568, 768) PE: full; frozen = tubelet 0's PE on all 8 tubelets (space kept, time removed);
     reversed = tubelet order flipped; none = all zeros, space and time (25/11)."""
+    if cond.startswith("frozenmix"):                                                            # 14/12: interaction frozen at tubelet K
+        from umt_pe_probe import frozen_mix
+        return frozen_mix(pe.reshape(n_pos, 196, -1), int(cond[9:])).reshape(1, -1, pe.shape[-1])
     if cond.split("_")[0] in ("notime", "nospace", "nomix", "spaceonly", "timeonly"):          # 25/11: exact time / space / interaction split
         from umt_pe_probe import pe_split
         return pe_split(pe.reshape(n_pos, 196, -1), cond).reshape(1, -1, pe.shape[-1])
