@@ -12,6 +12,6 @@ for L in 5 7 9; do
         set -- $spec
         E="ALL,MODEL=$1,LAYER=$L,SPLICE=0,RAW_OP=meanproj,CONDS=$3,GATE=base,SETS_CSV=outputs/analysis/$2_spectrum_ablation$SETS/sets_L$L.csv,OUT_DIR=outputs/analysis/$4${V}_L$L"
         J=$(sbatch --parsable --export=$E,MODE=ablate slurm/umt_layer_positional_ablation.sh)
-        echo $2 L$L ablate $J summarise $(sbatch --parsable --dependency=afterok:$J --time=00:30:00 --export=$E,MODE=summarise slurm/umt_layer_positional_ablation.sh)
+        echo $2 L$L sets $2_spectrum_ablation$SETS out $4${V}_L$L ablate $J summarise $(sbatch --parsable --dependency=afterok:$J --time=00:30:00 --export=$E,MODE=summarise slurm/umt_layer_positional_ablation.sh)
     done
 done
