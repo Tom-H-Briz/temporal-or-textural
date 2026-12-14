@@ -5,16 +5,18 @@ Per clip, vs the unedited R pass: d true-class logit and d margin (true minus be
 prediction is d_dup + d_arm; interaction = d_both - (d_dup + d_arm). Clip -> class mean -> mean over the
 35 classes; class bootstrap CI (2,000, seed 0) on the interaction, and on its temporal - static difference.
 Usage: uv run python src/stage3_analysis/vm_dup_logit_interaction.py"""
+import os
 from pathlib import Path
 import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[2]
 A = ROOT / "outputs/analysis"
-CFG = {"normal": A / "vm_spectrum_ablation_meanproj_L{L}/per_clip_logits.parquet",
-       "dup": A / "vm_spectrum_ablation_meanproj_dup_L{L}/per_clip_logits.parquet",
+V = os.environ.get("V", "")   # 14/12: V=_rerun -> true mean-projection runs (the 27/11 plain-VM run was subtraction)
+CFG = {"normal": A / f"vm_spectrum_ablation_meanproj{V}_L{{L}}/per_clip_logits.parquet",
+       "dup": A / f"vm_spectrum_ablation_meanproj_dup{V}_L{{L}}/per_clip_logits.parquet",
        "layers": (5, 7, 9), "n_boot": 2000, "seed": 0,
-       "out": A / "spectrum_meanproj_readout/vm_dup_logit_interaction.csv"}
+       "out": A / f"spectrum_meanproj_readout/vm_dup_logit_interaction{V}.csv"}
 
 
 def clip_measures(path):
