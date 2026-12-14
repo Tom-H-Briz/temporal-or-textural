@@ -1,10 +1,11 @@
 """11/12/26 paper figure candidate (replaces the thirds table). Spectrum heatmap: rho(shuffle logit drop, segment removal damage) at 10%, rows = backbone x layer, cols = s1..s5."""
-import numpy as np, pandas as pd, matplotlib.pyplot as plt
+import os, numpy as np, pandas as pd, matplotlib.pyplot as plt
 from matplotlib.colors import LinearSegmentedColormap
 from scipy.stats import spearmanr
 A = "outputs/analysis"; S = f"{A}/shuffle_logit_order_use"
 CFG = {"runs": [("umt", "", "UMT"), ("vm", "_dup", "VM + Dup"), ("tf", "", "TF")], "layers": (5, 7, 9),
        "segs": ["s1", "s2", "s3", "s4", "s5"], "n_boot": 2000, "low_ap": False,   # low-AP s1 control column (parked 11/12)
+       "var": os.environ.get("VARIANT", ""),   # 14/12: VARIANT=_shape -> shape-only spectrum runs, own csv / png
        "cmap": LinearSegmentedColormap.from_list("div", ["#1c6fd1", "#c9dff7", "#f4f4f4", "#f8c9c4", "#d6331f"])}
 
 
@@ -17,7 +18,7 @@ rows = []
 for m, dup, name in CFG["runs"]:
     s = pd.read_csv(f"{A}/shuffle_logit_order_use/{m}_shuffle_by_class.csv").set_index("class_id").shuffle_logit_drop
     for L in CFG["layers"]:
-        t = pd.read_csv(f"{A}/{m}_spectrum_ablation_meanproj{dup}_L{L}/gate_base/summary_by_class.csv")
+        t = pd.read_csv(f"{A}/{m}_spectrum_ablation_meanproj{dup}{CFG['var']}_L{L}/gate_base/summary_by_class.csv")
         for seg in CFG["segs"]:
             g = t[t.arm == f"{seg}_10"].set_index("class_id")
             rho, lo, hi = cell(s[g.index].to_numpy(), -g.d_logit.to_numpy(), np.random.default_rng(0))
@@ -27,7 +28,7 @@ for m, dup, name in CFG["runs"]:
         g = u[u.arm == "s1lo_10"].set_index("class_id")
         rho, lo, hi = cell(s[g.index].to_numpy(), -g.d_logit.to_numpy(), np.random.default_rng(0)) if len(g) else (np.nan,) * 3
         rows.append(dict(run=f"{name} L{L}", seg="s1lo", rho=rho, lo=lo, hi=hi))
-d = pd.DataFrame(rows).round(2); d.to_csv(f"{S}/seg_heatmap.csv", index=False)
+d = pd.DataFrame(rows).round(2); d.to_csv(f"{S}/seg_heatmap{CFG['var']}.csv", index=False)
 
 COLS = ["s1", "s1lo", "s2", "s3", "s4", "s5"] if CFG["low_ap"] else CFG["segs"]
 R = d.pivot(index="run", columns="seg", values="rho").loc[d.run.unique(), COLS]
@@ -46,4 +47,4 @@ ax.set_xticks(range(len(COLS)), (["s1\ntop AP", "s1\nlow AP\n(control)"] if CFG[
 ax.tick_params(length=0); ax.xaxis.tick_top()
 for sp in ax.spines.values(): sp.set_visible(False)
 ax.set_xlabel("ρ, segment removal damage vs shuffle damage (35 classes, 10% AP)\nbold = 95% CI excludes 0; red follows order use, blue reverses it", fontsize=9)
-fig.tight_layout(); fig.savefig(f"{S}/seg_heatmap.png", dpi=160)
+fig.tight_layout(); fig.savefig(f"{S}/seg_heatmap{CFG['var']}.png", dpi=160)
