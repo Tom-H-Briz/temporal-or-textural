@@ -18,7 +18,7 @@ MODEL = os.environ.get("MODEL", "umt")               # videomae: its classifier,
 SPLICE, RAW_OP = os.environ.get("SPLICE", "1") == "1", os.environ.get("RAW_OP", "minus")   # 01/12/26: SPLICE=0 RAW_OP=meanproj
 CFG = dict(oa.CFG, model=MODEL, layer=L, splice=SPLICE, raw_op=RAW_OP, dose=1.0, edit_batch=16,
            num_workers=int(os.environ.get("NUM_WORKERS", 4)),
-           out_dir=ROOT / f"outputs/analysis/{MODEL}_{TASK}_vtc_L{L}_{'splice' if SPLICE else 'raw_' + RAW_OP}")
+           out_dir=ROOT / f"outputs/analysis/{MODEL}_{TASK}_vtc_L{L}_{'splice' if SPLICE else 'raw_' + RAW_OP}{os.environ.get('RUN_TAG', '')}")   # RUN_TAG 14/12/26
 
 
 def clips_arms(cfg):

@@ -30,6 +30,7 @@ CFG = {
     "conds": ("R", "C"),
     "max_len": 25,            # caption pieces, as the contrast runs
     "splice": os.environ.get("SPLICE", "1") == "1",            # project default: spliced
+    "raw_op": os.environ.get("RAW_OP", "minus"),             # 14/12/26, SPLICE=0 only: minus (z·d) | meanproj
     "max_clips": int(os.environ.get("MAX_CLIPS", 0)),          # local CPU checks only
     "labels_path":     os.environ.get("LABELS_PATH", str(ROOT / "data/ssv2/labels/labels.json")),
     "validation_path": os.environ.get("VALIDATION_PATH", str(ROOT / "data/ssv2/labels/validation.json")),
@@ -217,6 +218,10 @@ def contrast_cfg(cfg):
     f["unit"] = f.object + ("_" + f.home.astype(str) if pair else "")   # pairs: one unit per direction
     edits = {f"{u}_{int(x)}": [int(x)] for u, x in zip(f.unit, f.latent)}
     edits.update({f"{u}_group": g.latent.astype(int).tolist() for u, g in f.groupby("unit") if len(g) > 1})
+    if os.environ.get("EDITS"):                       # 14/12/26: EDITS=name,name: only these edits (+ their controls)
+        keep = os.environ["EDITS"].split(",")
+        assert set(keep) <= set(edits), f"EDITS not in {d.name}: {sorted(set(keep) - set(edits))}"
+        edits = {k: edits[k] for k in keep}
     ctrl = pd.read_csv(d / "controls.csv")
     sets = pd.read_csv(ROOT / f"outputs/analysis/umt_{task}_contrast/sets.csv", dtype={"clip_id": str})
     test = sets[sets.role == "test"]
@@ -242,15 +247,17 @@ def main():
     if os.environ.get("LAYER", str(cfg["layer"])) != str(cfg["layer"]):   # finish_tower reads it
         sys.exit(f"LAYER={os.environ['LAYER']} in the environment but this run is L{cfg['layer']}: "
                  "unset LAYER (edit_logits' finish_tower falls back to it)")
-    if cfg["splice"]:
-        cfg["out_dir"] = cfg["out_dir"].with_name(cfg["out_dir"].name + "_splice")
+    if cfg["splice"] and cfg["raw_op"] != "minus":
+        sys.exit(f"RAW_OP={cfg['raw_op']} needs SPLICE=0 (it would run as a plain spliced ablation)")
+    tag = "_splice" if cfg["splice"] else ("_raw_meanproj" if cfg["raw_op"] == "meanproj" else "")
+    cfg["out_dir"] = cfg["out_dir"].with_name(cfg["out_dir"].name + tag + os.environ.get("RUN_TAG", ""))
     if cfg["max_clips"]:                              # local checks never overwrite the run
         cfg["out_dir"] = cfg["out_dir"].with_name(cfg["out_dir"].name + "_smoke")
     cfg["out_dir"].mkdir(parents=True, exist_ok=True)
     if mode == "summarise":                           # CPU, local, after the rsync
         return run_summarise(cfg)
     from umt_mlm_feature_contrast import setup
-    s = dict(setup(cfg), splice=cfg["splice"],
+    s = dict(setup(cfg), splice=cfg["splice"], raw_op=cfg["raw_op"],
              labels={v["id"]: v["label"] for v in json.load(open(cfg["validation_path"]))})
     rows, skips = (cfg["pair_rows"], pd.DataFrame()) if "pair_rows" in cfg else object_rows(cfg, s["tok"], s["pre_text"])
     skips.to_csv(cfg["out_dir"] / "skipped_rows.csv", index=False)

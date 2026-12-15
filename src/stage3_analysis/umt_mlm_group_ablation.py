@@ -252,13 +252,16 @@ def add_extra_singles(cfg, edits):
 
 @torch.no_grad()
 def edit_logits(s, h8, add, cap, x9, z0, D, feats, dose):
-    """x' = x9 - sum(z_f d_f) (dose 1, ablation only) -> tower 10-11 -> fusion -> head
-    at every masked position -> logits (n_variants, vocab)."""
+    """x' = x9 - sum(z_f d_f) (dose 1, ablation only; s['raw_op'] == 'meanproj': x9 - P(x9 - m)) -> tower 10-11
+    -> fusion -> head at every masked position -> logits (n_variants, vocab)."""
     assert dose == 1.0, "ablation only: dose must be 1.0"
     if s.get("splice"):                               # DFAEngine._splice_hook: decode, add mean back
         z = z0.clone()
         z[:, list(feats)] = 0.0
         x = (s["sae"].decode(z) + s["dim_mean"]).unsqueeze(0).to(x9.dtype)
+    elif s.get("raw_op") == "meanproj":               # 14/12/26: raw stream, span(d_f) set to the dataset mean
+        from umt_vtc_clock_ablation import mean_project
+        x = mean_project(x9[0], D[list(feats)], s["dim_mean"]).unsqueeze(0) if len(feats) else x9
     else:
         x = apply_edit(x9, z0, D, feats, dose=dose)
     vis = finish_tower(s["model"], x, layer=s.get("layer"))[0].unsqueeze(0)   # s['layer'] unset -> L9 (default)
