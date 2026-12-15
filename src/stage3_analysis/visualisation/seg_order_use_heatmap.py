@@ -10,8 +10,10 @@ CFG = {"runs": [("umt", "", "UMT"), ("vm", "_dup", "VM + Dup"), ("tf", "", "TF")
        # + a 'rand' column (one random C75 k-set, the subspace-size null); csv / png named seg_heatmap_count_k10
        "cmap": LinearSegmentedColormap.from_list("div", ["#1c6fd1", "#c9dff7", "#f4f4f4", "#f8c9c4", "#d6331f"])}
 MODELS = os.environ.get("MODELS", "umt vm tf").split()   # 14/12: MODELS="umt vm" for the order-lost runs
+VM_PLAIN = os.environ.get("VM_PLAIN") == "1"   # 15/12: plain VM (R, no Dup) rows for the appendix; files tagged _vmplain
+if VM_PLAIN: CFG["runs"] = [("vm", "", "VM")]
 K = CFG["arm"].startswith("_k")                   # fixed-k sweep run
-TAG = CFG["var"] + (CFG["arm"] if K else "")
+TAG = CFG["var"] + (CFG["arm"] if K else "") + ("_vmplain" if VM_PLAIN else "")
 
 
 def cell(x, y, rng):
