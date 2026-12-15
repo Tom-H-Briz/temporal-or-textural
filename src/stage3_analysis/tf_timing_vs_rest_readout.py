@@ -32,6 +32,10 @@ def main(cfg):
             g = t[t.arm == arm].set_index("class_id")
             r = boot(s[g.index].to_numpy(), -g.d_logit.to_numpy(), np.random.default_rng(cfg["seed"]), cfg["n_boot"])
             rows.append(dict(L=L, arm=arm, n_classes=len(g), **dict(zip(["rho", "rho_lo", "rho_hi", "damage", "dmg_lo", "dmg_hi"], r))))
+        if V == "_random":   # 15/12: the fixed control summary (user 14/12) = per-class median damage over the random draws
+            g = t[t.arm.str.startswith("rand")].pivot(index="class_id", columns="arm", values="d_logit").median(axis=1)
+            r = boot(s[g.index].to_numpy(), -g.to_numpy(), np.random.default_rng(cfg["seed"]), cfg["n_boot"])
+            rows.append(dict(L=L, arm="rand_median", n_classes=len(g), **dict(zip(["rho", "rho_lo", "rho_hi", "damage", "dmg_lo", "dmg_hi"], r))))
     d = pd.DataFrame(rows).round(3)
     d.to_csv(cfg["out"], index=False)
     print(d.to_string(index=False))
