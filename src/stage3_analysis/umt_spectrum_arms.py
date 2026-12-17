@@ -18,7 +18,9 @@ CFG = {"model": os.environ.get("MODEL", "umt"),
        # 14/12: RANK=orderlost -> segments on order_full - order_frozen (frozen_pe_real), UMT / VM only
        # 14/12 COUNT=1: fixed-k sweep, no AP-mass matching (use with OUT=outputs/analysis/{m}_spectrum_ablation_count).
        "count": os.environ.get("COUNT", "0") == "1",
-       "ks": tuple(int(k) for k in os.environ.get("KS", "5,10,20").split(",")), "seed": 0}
+       "ks": tuple(int(k) for k in os.environ.get("KS", "5,10,20").split(",")), "seed": 0,
+       # 17/12 MASSRAND=1 (with COUNT=1): only the mass-matched random control arms, N_DRAWS per k (user 17/12)
+       "massrand": os.environ.get("MASSRAND", "0") == "1", "n_draws": int(os.environ.get("N_DRAWS", "5"))}
 
 
 def shape_segs(g):
@@ -60,6 +62,23 @@ def count_rows(g):
     return rows
 
 
+def massrand_rows(g):
+    """17/12 MASSRAND=1: per k, N_DRAWS random latent sets from s2-s5 whose AP is closest to the s1_k arm's AP.
+    Shuffle the pool, add latents in that order, stop at whichever count lands nearest the s1 total. Size is free."""
+    rng = np.random.default_rng(CFG["seed"])
+    pool, rows = g[g.seg != "s1"], []
+    for k in CFG["ks"]:
+        target = g[g.seg == "s1"].sort_values("ap", ascending=False).head(k).ap.sum()
+        for d in range(CFG["n_draws"]):
+            h = pool.iloc[rng.permutation(len(pool))]
+            c = h.ap.cumsum().values
+            n = min(int(np.searchsorted(c, target)) + 1, len(c))   # first count reaching the target
+            if n > 1 and target - c[n - 2] < c[n - 1] - target:
+                n -= 1                                              # one fewer is closer
+            rows += [dict(feature=int(f), arm=f"mr_k{k}_d{d}") for f in h.latent.values[:n]]
+    return rows
+
+
 def main(model, xs):
     S = pd.read_parquet(CFG["spectrum"]).query("model == @model")
     if CFG["rank"] == "shape":
@@ -68,7 +87,7 @@ def main(model, xs):
         S = orderlost_segs(S, model)
     out = Path(str(CFG["out"]).format(m=model)); out.mkdir(parents=True, exist_ok=True)
     for L, g in S.groupby("L"):
-        rows = count_rows(g) if CFG["count"] else []
+        rows = massrand_rows(g) if CFG["massrand"] else count_rows(g) if CFG["count"] else []
         for s in ("s1", "s2", "s3", "s4", "s5"):
             h = g[g.seg == s].sort_values("ap", ascending=False)
             for x in () if CFG["count"] else xs:
