@@ -21,6 +21,20 @@ def cell(x, y, rng):
     lo, hi = np.percentile(bs, [2.5, 97.5]); return spearmanr(x, y)[0], lo, hi
 
 
+def mr_rows(m, dup, L, s, run):
+    """17/12: mass-matched random control (umt_spectrum_arms MASSRAND=1, 5 draws from s2-s5, AP matched to s1 at this k).
+    Own run dir (*_massrand_L*). One row per draw (seg mr_d0..) + 'mr' = median rho over draws, no CI. [] until synced."""
+    f = f"{A}/{m}_spectrum_ablation_meanproj{dup}{CFG['var']}_massrand_L{L}/gate_base/summary_by_class.csv"
+    if not os.path.exists(f): return []
+    t, out = pd.read_csv(f), []
+    for arm in sorted(a for a in t.arm.unique() if a.startswith(f"mr{CFG['arm']}_d")):
+        g = t[t.arm == arm].set_index("class_id")
+        rho, lo, hi = cell(s[g.index].to_numpy(), -g.d_logit.to_numpy(), np.random.default_rng(0))
+        out.append(dict(run=run, seg=arm.split("_")[-1].replace("d", "mr_d"), rho=rho, lo=lo, hi=hi))
+    if out: out.append(dict(run=run, seg="mr", rho=np.median([r["rho"] for r in out]), lo=np.nan, hi=np.nan))
+    return out
+
+
 rows = []
 for m, dup, name in [r for r in CFG["runs"] if r[0] in MODELS]:
     s = pd.read_csv(f"{A}/shuffle_logit_order_use/{m}_shuffle_by_class.csv").set_index("class_id").shuffle_logit_drop
@@ -31,6 +45,7 @@ for m, dup, name in [r for r in CFG["runs"] if r[0] in MODELS]:
             g = t[t.arm == f"{seg}{CFG['arm']}"].set_index("class_id")
             rho, lo, hi = cell(s[g.index].to_numpy(), -g.d_logit.to_numpy(), np.random.default_rng(0))
             rows.append(dict(run=f"{name} L{L}", seg=seg, rho=rho, lo=lo, hi=hi))
+        if K: rows += mr_rows(m, dup, L, s, f"{name} L{L}")
         if not CFG["low_ap"]: continue
         u = pd.read_csv(f"{A}/{m}_spectrum_ablation_meanproj{dup}_s1lo_L{L}/gate_base/summary_by_class.csv")   # low-AP s1 control
         g = u[u.arm == "s1lo_10"].set_index("class_id")
@@ -38,10 +53,10 @@ for m, dup, name in [r for r in CFG["runs"] if r[0] in MODELS]:
         rows.append(dict(run=f"{name} L{L}", seg="s1lo", rho=rho, lo=lo, hi=hi))
 d = pd.DataFrame(rows).round(2); d.to_csv(f"{S}/seg_heatmap{TAG}.csv", index=False)
 
-COLS = ["s1", "s1lo", "s2", "s3", "s4", "s5"] if CFG["low_ap"] else CFG["segs"] + (["rand"] if K else [])
-R = d.pivot(index="run", columns="seg", values="rho").loc[d.run.unique(), COLS]
-sig = (d.lo > 0) | (d.hi < 0); SG = d.assign(sig=sig).pivot(index="run", columns="seg", values="sig").loc[R.index, COLS]
-fig, ax = plt.subplots(figsize=(7.2 if CFG["low_ap"] else 6.2, 5.6))
+COLS = ["s1", "s1lo", "s2", "s3", "s4", "s5"] if CFG["low_ap"] else CFG["segs"] + (["rand", "mr"] if K else [])
+R = d.pivot(index="run", columns="seg", values="rho").reindex(index=d.run.unique(), columns=COLS)   # 17/12: mr n/a until synced
+sig = (d.lo > 0) | (d.hi < 0); SG = d.assign(sig=sig).pivot(index="run", columns="seg", values="sig").reindex(index=R.index, columns=COLS).fillna(False)
+fig, ax = plt.subplots(figsize=(7.2 if CFG["low_ap"] or K else 6.2, 5.6))
 cm = CFG["cmap"].copy(); cm.set_bad("#e6e6e6")
 ax.imshow(np.ma.masked_invalid(R.to_numpy(float)), cmap=cm, vmin=-0.8, vmax=0.8, aspect="auto")
 for i in range(R.shape[0]):
@@ -51,7 +66,7 @@ for i in range(R.shape[0]):
                 fontweight="bold" if SG.iat[i, j] else "normal", color="#1a1a1a" if SG.iat[i, j] else "#808080")
 for y in (2.5, 5.5)[:len(MODELS) - 1]: ax.axhline(y, color="white", lw=4)
 if CFG["low_ap"]: ax.axvline(1.5, color="white", lw=6)
-ax.set_xticks(range(len(COLS)), (["s1\ntop AP", "s1\nlow AP\n(control)"] if CFG["low_ap"] else ["s1\nmost PE-\nsensitive"]) + ["s2", "s3", "s4", "s5\nleast"] + (["random\nC75"] if K else [])); ax.set_yticks(range(len(R)), R.index)
+ax.set_xticks(range(len(COLS)), (["s1\ntop AP", "s1\nlow AP\n(control)"] if CFG["low_ap"] else ["s1\nmost PE-\nsensitive"]) + ["s2", "s3", "s4", "s5\nleast"] + (["random\nC75", "mass-\nmatched\n(median)"] if K else [])); ax.set_yticks(range(len(R)), R.index)
 ax.tick_params(length=0); ax.xaxis.tick_top()
 for sp in ax.spines.values(): sp.set_visible(False)
 ax.set_xlabel("ρ, segment removal damage vs shuffle damage (35 classes, " + (f"top {CFG['arm'][2:]} by AP" if K else "10% AP") + ")\nbold = 95% CI excludes 0; red follows order use, blue reverses it", fontsize=9)
