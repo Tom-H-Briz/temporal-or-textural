@@ -1,6 +1,6 @@
 """04/12/26: L5 ablation arms for one L9 target's reliance on its timing signals (#4250 UMT, #4775 VM, like for like).
 Top-N positive inputs of the target's raw-stream L5 attribution (11/11 raw runs, home clips) bucketed by segment:
-pe = s1 of the PE spectrum; tub (VM only) = t1 of the Duplicate spectrum; con = neither. A latent in s1 and t1 sits
+pe = s1 of the PE spectrum; tub (VM only) = t1 of the Duplicate spectrum; con = s5 (VM: s5 and t5); mix = the rest. A latent in s1 and t1 sits
 in both arms. Every non-empty subset of arms is written as one arm (union), plus mass-matched controls: one per input,
 nearest mean L5 clip-total mass (696-clip characterise R files), heaviest first, no replacement, pool = active latents
 outside the target's top N (umt_bridge_phase3.mass_controls rule). Written into {umt,vm}_clock_downstream_sets.json
@@ -42,13 +42,14 @@ def buckets(m, top):
     sets = json.load(open(str(CFG["sets"]).format(m)))["5"]
     spk = [int(f) for f in top if m in CFG["spikes"] and f in sets[CFG["spikes"][m]]]
     pe = [int(f) for f in top if seg.get(f) == "s1" and f not in spk]
-    tub = []
+    tub, dseg = [], {}
     if m == "vm":
         dseg = pd.read_parquet(CFG["dup"]).query("L == 5").set_index("latent").dup_seg
         tub = [int(f) for f in top if dseg.get(f) == "t1"]
     rest = [int(f) for f in top if f not in spk + pe + tub]
-    mix = [f for f in rest if seg.get(f) in ("s2", "s3", "s4")]      # 09/12 user: s2-s4 = mixed, s5 = content
-    con = [f for f in rest if f not in mix]
+    # 09/12 user: s2-s4 = mixed, s5 = content. 18/12 user: VM content = s5 AND t5 (insensitive on both axes)
+    con = [f for f in rest if seg.get(f) == "s5" and (m != "vm" or dseg.get(f) == "t5")]
+    mix = [f for f in rest if f not in con]
     return {k: v for k, v in dict(spk=spk, pe=pe, tub=tub, mix=mix, con=con).items() if v}
 
 

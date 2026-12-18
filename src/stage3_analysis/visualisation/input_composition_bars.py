@@ -1,6 +1,7 @@
 """15/12/26: what each verb feature is built from. One stacked bar per target (UMT #4250, VM #4775): Shapley share of
 the effect of removing its top-20 L5 inputs, by group (share_top20 in timing_arms_v3/shapley.csv), with arrows into
 the target. Usage: uv run python src/stage3_analysis/visualisation/input_composition_bars.py"""
+import os
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -10,7 +11,7 @@ from matplotlib.patches import FancyArrowPatch, Rectangle
 
 ROOT = Path(__file__).resolve().parents[3]
 A = ROOT / "outputs/analysis"
-CFG = {"src": A / "timing_arms_v3/shapley.csv",
+CFG = {"src": A / f"timing_arms_{os.environ.get('V', 'v3')}/shapley.csv",
        "attr": A / "pe_spectrum/vn_segment_share.csv",   # 15/12: cup from top-20 attribution shares (tab:vn), no Shapley run
        "targets": [("umt", 4250, "UMT L9 #4250\n\"down\"", "shapley"), ("umt", 6011, "UMT L9 #6011\n\"cup\"", "attr"),
                    ("vm", 4775, "VideoMAE L9 #4775\n\"up\"", "shapley")],
@@ -20,7 +21,7 @@ CFG = {"src": A / "timing_arms_v3/shapley.csv",
            ("con", "content", "#008a17", ".."), ("tub", "tubelet", "#f2a600", "\\\\"),
            ("mix", "mixed", "#257de0", "//"), ("pe", "PE", "#ec4647", ""),
            ("spk", "PE, position-\nlocked", "#ec4647", "xx")],
-       "out": A / "timing_arms_v3/input_composition_bars"}
+       "out": A / f"timing_arms_{os.environ.get('V', 'v3')}/input_composition_bars"}
 
 
 def shares(model, target):

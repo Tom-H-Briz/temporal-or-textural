@@ -5,6 +5,7 @@ unexplained = 100 - all arms); reversal check = target under each arm on Swap (V
 condition's baseline (the #4250 Rev gate); behaviour = home top-1 kept on base-correct clips and up-vs-down margin.
 Clip-bootstrap 95% CIs.  Out: outputs/analysis/timing_arms/.  Usage: uv run python src/stage3_analysis/timing_arms_analyse.py"""
 import itertools
+import os
 from math import factorial
 from pathlib import Path
 import numpy as np
@@ -12,9 +13,10 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[2]
 A = ROOT / "outputs/analysis"
-V = "v3"   # 09/12: v3 = mix / con split + VM tubelet branch (slurm/submit_timing_arms_v3.sh); v2 = 04/12 run
+V = os.environ.get("V", "v3")   # 18/12: V=v4 = VM content s5 AND t5 (#3826 -> mixed); UMT unchanged, reads v3.
+# 09/12: v3 = mix / con split + VM tubelet branch (slurm/submit_timing_arms_v3.sh); v2 = 04/12 run
 CFG = dict(runs={"vm": dict(dir=A / f"vm_timing_arms_4775_L5_meanproj_{V}", target=4775, home=45, partner=43, gate="Swap"),
-                 "umt": dict(dir=A / f"umt_timing_arms_4250_L5_meanproj_{V}", target=4250, home=43, partner=45, gate="Rev")},
+                 "umt": dict(dir=A / f"umt_timing_arms_4250_L5_meanproj_{'v3' if V == 'v4' else V}", target=4250, home=43, partner=45, gate="Rev")},
            n_boot=1000, seed=0, routing_heads=dict(same=(6, 9, 10, 11), next=(1,), prev=(2,)),   # VM block 6, 11/11
            min_correct=20, out=A / ("timing_arms" if V == "v2" else f"timing_arms_{V}"),   # >= 20 base-correct clips
            branch=("ts1", "tmix", "tcon"))          # 09/12: tubelet-branch keys, kept out of the main Shapley game
